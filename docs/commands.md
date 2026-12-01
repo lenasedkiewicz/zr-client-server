@@ -136,7 +136,12 @@ real `json` module. Combine with `-u` as `python -I -u probe.py`.
 Example: `python -I -u probe.py` (a throwaway experiment in the scratchpad: which exception
 each malformed input raises, and whether a text stream survives a decode error)
 
-*First used in 010*
+The script's own name counts too. A probe saved as `enum.py` broke at `import tempfile`
+(`partially initialized module 're' has no attribute 'compile'`), because `re` imported
+the probe instead of the stdlib `enum`. `-I` avoids that, and so does a name no module
+uses, such as `probe_register_leak.py`.
+
+*First used in 010; a script named after a module added in batch 9's pre-review*
 
 ### PYTHONPATH: extra folders to import from
 
@@ -654,6 +659,19 @@ Example: `gh pr view 1 --json headRefName,baseRefName,mergeable,title`;
 
 *First used in 008; `--jq`, `statusCheckRollup` added in 018*
 
+### gh pr checks: show a pull request's checks
+
+`gh pr checks <number>`. GitHub CLI: prints one line per check (CI job, GitGuardian) with
+its result (`pass`, `fail`, `pending`), how long it took and a link to its log. It exits
+non-zero while a check fails or is still running. A job appears twice when CI ran for both
+the `push` and the `pull_request` event.
+
+Example: `gh pr checks 12` (all 8 test jobs and GitGuardian passed before batch 8 was merged)
+
+PowerShell: the same command.
+
+*First used in batch 9's pre-review*
+
 ### gh pr create: open a pull request
 
 `gh pr create --base <branch> --title <title> --body-file <file>`. GitHub CLI: opens a pull
@@ -720,7 +738,8 @@ Example: `git ls-tree --name-only origin/feature/admin docs/concepts/`
 `git merge-tree --write-tree --name-only <branch1> <branch2>`. Performs the merge in memory
 and prints the resulting tree plus the conflicted files, leaving the working tree alone.
 Needs git 2.38+. Older versions only know the deprecated `git merge-tree <base> <b1> <b2>`
-form and fail with `usage:` (exit 129), as here; then just merge and `git merge --abort` if
+form and fail with `usage:` (exit 129), as here, or with `fatal: unknown rev --write-tree`
+(git 2.36 reads the flag as a commit name); then just merge and `git merge --abort` if
 needed.
 
 The old form still works as a preview. It prints a diff per file, with `changed in both` for
@@ -1348,6 +1367,22 @@ prints nothing when they match. (`^` needs no quoting in PowerShell; it is speci
 cmd.exe.)
 
 *First used in 028*
+
+### comm -12: lines two sorted lists share
+
+`comm [-1] [-2] [-3] <file1> <file2>`. Compares two **sorted** lists and prints three
+columns: lines only in the first, lines only in the second, lines in both. Each `-N` hides
+column N, so `-12` leaves only the lines both share.
+
+Example (before merging `master` into batch 9): which files did both sides change since
+they split?
+`comm -12 <(git diff --name-only $(git merge-base HEAD origin/master) HEAD | sort) <(git diff --name-only $(git merge-base HEAD origin/master) origin/master | sort)`.
+Only those files can conflict. Here 4 were listed, and 1 really conflicted.
+
+PowerShell: `Compare-Object (git diff --name-only $b HEAD) (git diff --name-only $b origin/master) -IncludeEqual -ExcludeDifferent`,
+after `$b = git merge-base HEAD origin/master`.
+
+*First used in batch 9's pre-review*
 
 ### sort / uniq -c: count repeated lines
 

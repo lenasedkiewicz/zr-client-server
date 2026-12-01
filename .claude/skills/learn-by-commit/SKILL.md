@@ -23,6 +23,7 @@ Write a short briefing with these three headings:
 **a) What we're doing**
 - The goal of this chunk in 2–4 sentences.
 - The files that will be created or changed, with one line each on why.
+- **Error paths:** what can fail here, and what does the user or the peer see when it does? Name each failure (a closed connection, bad input, a missing file, Ctrl+C) and its outcome. For a docs-only chunk, write "none".
 - Dependencies: the project is stdlib-only. Name every new stdlib module used and say why it was chosen over the obvious alternative. A third-party package breaks the task's "no frameworks" requirement, so never add one without asking the user explicitly first.
 
 **b) How it fits**
