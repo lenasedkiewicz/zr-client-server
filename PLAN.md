@@ -386,7 +386,7 @@ of authority, like Django's `createsuperuser` or Jenkins' first-run setup.
 - **Rejected:** "first registered user becomes admin" (anyone could win that race).
 - **Known gaps:** the server reads `users.json` only at startup, so editing it while the
   server runs is lost on the server's next save; the role is stored but not used yet.
-- **Next:** `promote <username>` and admin-only commands (e.g. `stop`).
+- **Next:** `promote <username>` and admin-only commands (e.g. `stop`), planned in Step 19.
 - **Commit:** `feat: create an admin account on first start`.
 
 ## Step 14 — versioning (`config.py`)
@@ -493,6 +493,25 @@ Found by the batch 9 pre-review (checklist item J1). `login` hid which usernames
 - **Known gap:** register, then log in, still tells whether a name was taken. That is the
   price of chosen, unique usernames. README "Security assumptions" records it.
 - **Commit:** `fix: give the same register reply whether or not the name is taken`.
+
+## Step 19 — user management, roles and private messages
+The task's next requirements: user management; two enforced roles (`admin` may do
+everything, `user` only their own data); private messages of up to 255 characters, with an
+unread inbox of 5 whose sender is told when it is full. Full plan:
+[`docs/plans/002-users-roles-messages.md`](docs/plans/002-users-roles-messages.md).
+
+- **Shape:** 4 batches of 3 tasks: roles that are enforced (`feat/roles`), account
+  management for admins, sending messages, reading and deleting them. One batch = one
+  branch = one PR; one task = one commit through `learn-by-commit`.
+- **Decisions (2026-12-01):** the first admin is a protected superadmin (a flag, not a third
+  role); only the superadmin demotes admins, and no admin can be removed; admins can't read
+  messages; messages live in their own git-ignored `messages.json`; the limit counts
+  characters; reading moves a message to a numbered read list (max 10), and `delete <n>` or
+  `delete all` clears it; a full inbox and an unknown recipient get one reply, "Inbox is
+  full or user does not exist", so Step 18 still holds.
+- **Out of scope:** `passwd`, notifications, encryption at rest, concurrent clients.
+- **Version:** new features, so the last batch bumps to `0.2.0-alpha`.
+- **Commit:** `docs: plan user management, roles and private messages (step 19)`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
