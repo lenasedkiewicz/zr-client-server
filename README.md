@@ -234,11 +234,11 @@ leaves. It's a learning project for one machine. Read this before running it any
 
 ### What is protected
 
-The values live in `config.py`, under the names given here.
+Most values live in `config.py`, under the names given here.
 
 | What | How | Where |
 |------|-----|-------|
-| Passwords and replies in transit | TLS, with a minimum version (`minimum_version`). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
+| Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |

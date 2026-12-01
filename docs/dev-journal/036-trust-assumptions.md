@@ -19,8 +19,9 @@ known gaps). Nothing in the code changed. The section writes down what the code 
 Writing it from the code, not from the plan's summary, turned up three things worth saying
 out loud:
 - **The trust boundary is the machine, not the account.** `register` is public
-  (`requires_login=False`, `server.py:101`), so anyone who can connect can create an
-  account. `stop` checks only for a login (`server.py:107`), so in practice any program on
+  (`requires_login=False` in its `self.commands` entry in `server.py`), so anyone who can
+  connect can create an account. `stop` checks only for a login (its entry has
+  `requires_login=True` and nothing more), so in practice any program on
   the machine can stop the server. The plan's "local users with an account" sounded
   narrower than it is.
 - **The lockout can be used as a weapon.** `throttle.py` counts failures per username, so
