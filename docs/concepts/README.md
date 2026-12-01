@@ -12,3 +12,4 @@ appears in zr-client-server, alternatives and trade-offs, and a short interview 
 - 003 · 2026-10-25 · [What an except clause catches](003-except-clause-scope.md): clauses guard only the try body; an error raised in a handler skips its siblings
 - 004 · 2026-11-11 · [Rejecting vs tolerating an unterminated final frame](004-unterminated-final-frame.md): why "no `\n`, no message" beats Postel's law for a live command protocol
 - 005 · 2026-11-14 · [What to check when reviewing a Python server](005-reviewing-a-python-server.md): long-running, talks to strangers, keeps state: the review areas beyond the bugs already found
+- 006 · 2026-12-01 · [Why register can't answer like login](006-one-answer-for-register.md): login's two cases both fail, register's don't, so the only honest single answer is a neutral success; equal work hides the timing; register-then-login still leaks
