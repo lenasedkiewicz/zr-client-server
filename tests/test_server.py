@@ -122,6 +122,27 @@ class HandleRequestTest(unittest.TestCase):
         self.assertEqual(response["command"], "info")
         self.assertIn("Login required", response["message"])
 
+    def register(self, username="alice", password="secret123"):
+        args = {"username": username, "password": password}
+        return self.handle({"command": "register", "args": args}, user=None)
+
+    def test_register_taken_name_gets_the_same_reply(self):
+        first = self.register("alice", "secret123")
+        taken = self.register("alice", "other-pass1")
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(taken, first)  # nothing in the reply tells the two apart
+        # The existing account is untouched: its password still works, the new one doesn't.
+        self.assertTrue(self.server.users.verify_password("alice", "secret123"))
+        self.assertFalse(self.server.users.verify_password("alice", "other-pass1"))
+
+    def test_register_hashes_even_when_the_name_is_taken(self):
+        # Equal work, so the response time doesn't tell the two cases apart either.
+        # Counting calls instead of timing them keeps the test exact and fast.
+        self.register("alice", "secret123")
+        with mock.patch.object(UserStore, "_hash", wraps=UserStore._hash) as hashed:
+            self.register("alice", "other-pass1")
+        hashed.assert_called_once()
+
     def test_ok(self):
         response = self.handle({"command": "info"})
         self.assertEqual(response, {
@@ -635,12 +656,6 @@ class ServerTest(unittest.TestCase):
         self.register("bob", "secret123")
         users = self.server.users.users
         self.assertNotEqual(users["alice"]["hash"], users["bob"]["hash"])
-
-    def test_register_duplicate_username(self):
-        self.register()
-        response = self.register()
-        self.assertEqual(response["status"], "error")
-        self.assertIn("already exists", response["message"])
 
     def test_register_invalid_input(self):
         for args in (

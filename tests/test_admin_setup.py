@@ -9,7 +9,7 @@ import unittest
 
 from admin_setup import ensure_admin
 from config import ROLE_ADMIN, ROLE_USER
-from users import UserStore
+from users import UserExistsError, UserStore
 
 
 def answers(*values):
@@ -71,6 +71,15 @@ class EnsureAdminTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_setup([], [], interactive=False)
         self.assertFalse(self.store.has_admin())
+
+    def test_store_still_refuses_a_taken_name(self):
+        # Only the server's reply hides it. The operator at the terminal is trusted, and
+        # admin_setup catches the error as a ValueError and shows its message.
+        self.store.create_user("alice", "secret123")
+        with self.assertRaises(UserExistsError) as caught:
+            self.store.create_user("alice", "other-pass1")
+        self.assertIsInstance(caught.exception, ValueError)
+        self.assertIn("already exists", str(caught.exception))
 
     def test_register_creates_regular_user(self):
         self.store.create_user("alice", "secret123")

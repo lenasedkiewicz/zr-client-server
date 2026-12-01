@@ -31,7 +31,7 @@ from config import (
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from throttle import LoginThrottle
-from users import UserStore
+from users import UserExistsError, UserStore
 
 logger = logging.getLogger(__name__)
 # Importing this module must stay silent: without a handler here, Python's last-resort
@@ -131,8 +131,14 @@ class Server:
         }
 
     def cmd_register(self, args, session):
-        self.users.create_user(args.get("username"), args.get("password"))
-        return {"message": f"User created: {args['username']}"}
+        username = args.get("username")
+        try:
+            self.users.create_user(username, args.get("password"))
+        except UserExistsError:
+            # Same reply as a new account: a client can't use register to test which
+            # usernames exist, just as login gives one error for both cases.
+            pass
+        return {"message": f"If '{username}' was free, the account is ready. Log in to continue."}
 
     def cmd_login(self, args, session):
         if session["user"] is not None:

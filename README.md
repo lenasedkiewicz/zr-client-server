@@ -206,7 +206,10 @@ on first start); admin-only commands come in a later step.
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username
-get the same error, so the server does not reveal which accounts exist.
+get the same error, so the server does not reveal which accounts exist. `register` keeps
+the same promise: a taken name gets the same reply as a free one
+(`If 'alice' was free, the account is ready. Log in to continue.`), costs the same hashing
+work, and leaves the existing account untouched.
 
 After 5 failed logins for the same username, logging in as that user is blocked for
 60 seconds (`MAX_FAILED_LOGINS`, `LOGIN_LOCKOUT_SECONDS` in `config.py`), even from a new
@@ -241,6 +244,7 @@ Most values live in `config.py`, under the names given here.
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
@@ -258,6 +262,14 @@ Most values live in `config.py`, under the names given here.
   client is `127.0.0.1` anyway). So anyone who knows a username, the admin's for example,
   can keep it locked by failing 5 logins a minute. The counters are kept in memory, so a
   restart clears them.
+- **Register, then log in, still tells whether a name was taken.** Usernames are chosen and
+  must be unique, so uniqueness can be tested: register `admin` with a random password,
+  then log in with it. A failed login means the name already existed. Each name tried costs
+  one login failure, which the lockout counts. Only a sign-up confirmed out of band (an
+  emailed link, say) closes this fully. A new account also writes `users.json`, which a
+  taken name skips: milliseconds, against the much longer hashing time.
+- **`register` has no rate limit.** One client can create accounts, or test names as above,
+  as fast as the password hashing allows.
 - **On Windows the file modes don't apply.** `users.json` and `server.key` get their folder's
   permissions (ACLs). Inside your user profile that is usually owner-only. In a folder like
   `D:\Programming` it's often readable, and even writable, by every local account. Check

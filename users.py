@@ -26,6 +26,14 @@ from config import (
 SALT_BYTES = 16
 
 
+class UserExistsError(ValueError):
+    """The username is taken. A ValueError, so a local caller can show its message as is.
+
+    The server catches it separately and replies as if the account had been created, so a
+    client can't use ``register`` to find out which usernames exist.
+    """
+
+
 class UserStore:
     def __init__(self, path=USERS_FILE, iterations=PBKDF2_ITERATIONS):
         self.path = path
@@ -56,17 +64,24 @@ class UserStore:
         return hashlib.pbkdf2_hmac("sha256", password.encode(ENCODING), salt, iterations)
 
     def create_user(self, username, password, role=ROLE_USER):
-        """Add a new user. Raises ``ValueError`` with a user-facing message on bad input."""
+        """Add a new user.
+
+        Raises ``ValueError`` with a user-facing message on bad input, and its subclass
+        ``UserExistsError`` when the username is taken.
+        """
         if not isinstance(username, str) or not re.fullmatch(USERNAME_PATTERN, username):
             raise ValueError("Username must be 3-32 characters: letters, digits or _")
         if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
             raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
-        if username in self.users:
-            raise ValueError(f"User already exists: {username}")
+        # Hash before the existence check, so a taken name costs the same PBKDF2 work as a
+        # free one and the response time doesn't reveal which usernames exist.
         salt = secrets.token_bytes(SALT_BYTES)
+        password_hash = self._hash(password, salt, self.iterations)
+        if username in self.users:
+            raise UserExistsError(f"User already exists: {username}")
         self.users[username] = {
             "salt": salt.hex(),
-            "hash": self._hash(password, salt, self.iterations).hex(),
+            "hash": password_hash.hex(),
             # Stored per user, so the default can be raised later without breaking old accounts.
             "iterations": self.iterations,
             "role": role,

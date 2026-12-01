@@ -249,7 +249,8 @@ Every command except `help`, `register` and `login` requires a logged-in user.
   it to every handler, so closing the connection logs the user out. No tokens are needed
   because TCP keeps the connection open (unlike stateless HTTP).
 - **No username enumeration:** unknown user and wrong password give the same message, and
-  `verify_password` runs a dummy hash for unknown users so response times match.
+  `verify_password` runs a dummy hash for unknown users so response times match. Step 18
+  extends this to `register`.
 - **Client:** the prompt shows the logged-in user (`alice> `).
 - **Next hardening:** TLS (done in step 10), lockout after failed logins (done in step 12).
 
@@ -474,6 +475,25 @@ would break the tests they're meant to run, so the tests move to a clean machine
 - **README:** status badge, CI note, and the antivirus symptom with its fixes.
 - **Commit:** `ci: run the test suite on GitHub Actions (Linux and Windows)`.
 
+## Step 18 — register doesn't reveal existing usernames
+Found by the batch 9 pre-review (checklist item J1). `login` hid which usernames exist, but
+`register` answered "User already exists: <name>", so the hiding was worth nothing.
+
+- **`users.py`:** `create_user` hashes the password *before* the existence check, so a
+  taken name costs the same PBKDF2 work as a free one. A taken name raises
+  `UserExistsError`, a `ValueError` subclass.
+- **`server.py`:** `cmd_register` catches `UserExistsError` and gives the reply of a new
+  account: "If '<name>' was free, the account is ready. Log in to continue." Format and
+  password-length errors stay: they don't depend on which accounts exist.
+- **`admin_setup.py`:** unchanged. The operator at the server's terminal is trusted and
+  still sees "User already exists".
+- **Tests:** the same reply for a taken and a free name, with the old password still valid;
+  the hash runs once for a taken name (counted with a mock, not timed); the store still
+  raises `UserExistsError`.
+- **Known gap:** register, then log in, still tells whether a name was taken. That is the
+  price of chosen, unique usernames. README "Security assumptions" records it.
+- **Commit:** `fix: give the same register reply whether or not the name is taken`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
@@ -484,7 +504,8 @@ would break the tests they're meant to run, so the tests move to a clean machine
    terminal; `stop` closes both. Run `python run.py` again while a server is already
    running → it reuses that server instead of starting a second one.
 6. In the client: `register alice` → password prompts do not echo what you type; a
-   mismatch is rejected locally; `register alice` again → "User already exists";
+   mismatch is rejected locally; `register alice` again → the same reply as the first time
+   *(step 18)*, and `login alice` with the second password fails;
    `users.json` contains a salt and hash, not the password.
 7. Logged out: `help` lists only `help`, `register`, `login`; `uptime` → "Login required".
    `login alice` with a wrong password → "Invalid username or password"; with the right

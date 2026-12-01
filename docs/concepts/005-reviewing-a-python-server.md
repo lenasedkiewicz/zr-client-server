@@ -111,7 +111,8 @@ question to check:
   file. Nothing limits how many accounts one client creates.
 - **Area 3:** `users.py:65`. `register` answers "User already exists: <name>", while
   `login` takes care to hide which usernames exist (`server.py:111`, `users.py:84`). The
-  two endpoints disagree. Also `cmd_stop` (`server.py:121`): any logged-in user may stop
+  two endpoints disagree (*fixed in step 18: `register` now gives one reply for both, and
+  README "Security assumptions" records the leak that remains*). Also `cmd_stop` (`server.py:121`): any logged-in user may stop
   the server (already planned as task 9.2 and step 13).
 - **Area 6:** `users.py:35`. `_load` handles a missing file but not an invalid one, and
   `verify_password` (`users.py:88`) reads `record["hash"]`, `["salt"]` and `["iterations"]`
