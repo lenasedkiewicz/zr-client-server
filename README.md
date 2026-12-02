@@ -50,7 +50,7 @@ The launcher:
   window can be opened, e.g. over SSH. The launcher stops such a server whenever it ends:
   when the client exits, after a start-up timeout, or on Ctrl+C while it waits for start-up.
 
-Typing `stop` ends both the server and the client. Leaving the client with Ctrl+C / Ctrl+D
+Typing `stop` as an admin ends both the server and the client. Leaving the client with Ctrl+C / Ctrl+D
 keeps a windowed server running.
 
 ## Manual start
@@ -132,15 +132,20 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 
 ## Commands
 
-| Command  | Login required | Description |
-|----------|----------------|-------------|
-| `register <username>` | no | Creates a user account; the client asks for the password (hidden) |
-| `login <username>` | no | Logs in; the client asks for the password (hidden) |
-| `help`   | no  | Lists the commands you can use now (only the three above when logged out) |
-| `logout` | yes | Logs out of the current account |
-| `uptime` | yes | Returns how long the server has been running |
-| `info`   | yes | Returns the server version and its creation date |
-| `stop`   | yes | Stops both the server and the client |
+| Command  | Access | Description |
+|----------|--------|-------------|
+| `register <username>` | public | Creates a user account; the client asks for the password (hidden) |
+| `login <username>` | public | Logs in; the client asks for the password (hidden) |
+| `help`   | public | Lists the commands you can use now (only the three above when logged out) |
+| `logout` | user | Logs out of the current account |
+| `uptime` | user | Returns how long the server has been running |
+| `info`   | user | Returns the server version and its creation date |
+| `stop`   | admin | Stops both the server and the client |
+
+Access levels: **public** works without logging in, **user** needs any account, and
+**admin** needs an account whose role in `users.json` is `admin`. The server checks the
+level before every command and reads the role on every request, so a role change counts at
+once. Hiding a command from `help` is only for convenience: the check is what protects it.
 
 ## Protocol
 
@@ -195,6 +200,12 @@ Response (protected command while logged out):
 {"status": "error", "command": "uptime", "message": "Login required: use 'login <username>' or 'register <username>'"}
 ```
 
+Response (admin command from a user account):
+
+```json
+{"status": "error", "command": "stop", "message": "Admin only"}
+```
+
 ## User accounts
 
 Accounts are stored in `users.json` (git-ignored) next to the server. Passwords are never
@@ -246,14 +257,12 @@ Most values live in `config.py`, under the names given here.
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
+| Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
 
-- **Any logged-in user can `stop` the server.** With open registration, that means any
-  local program. The planned fix is to make `stop` admin-only (`PLAN.md` Step 13, "Next").
-  The admin role is stored but not checked yet.
 - **One client at a time is a denial-of-service surface.** Whoever is connected holds the
   server, and everyone else waits. The idle timeout frees the slot after 120 s of silence,
   but a client that sends one byte just under every 120 s keeps it ("slowloris", see

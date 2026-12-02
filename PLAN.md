@@ -516,7 +516,7 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
-3. Type `stop` → both processes exit cleanly.
+3. Log in as the admin and type `stop` → both processes exit cleanly.
 4. `python -m unittest discover tests` → all pass. *(step 17)* The GitHub Actions run for
    the branch is green on all four jobs.
 5. `python run.py` → a server window opens and the client prompt appears in the current
@@ -528,7 +528,9 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
    `users.json` contains a salt and hash, not the password.
 7. Logged out: `help` lists only `help`, `register`, `login`; `uptime` → "Login required".
    `login alice` with a wrong password → "Invalid username or password"; with the right
-   one → prompt becomes `alice> ` and `help` lists every command. `logout` → back to `> `.
+   one → prompt becomes `alice> ` and `help` lists every command except `stop`.
+   *(step 19)* `stop` as `alice` → "Admin only", and the session goes on (`info` works).
+   `logout` → back to `> `.
 8. *(step 10)* Without `server.crt`/`server.key` the server refuses to start and prints the
    `openssl` command. With them, client and server work as before; a capture (Wireshark on
    the loopback adapter) shows TLS records, not JSON or the password. `python run.py` still

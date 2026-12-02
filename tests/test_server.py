@@ -20,7 +20,16 @@ from unittest import mock
 import client
 import server as server_module  # "server" is taken: tests use it for Server instances
 from client import make_client_context
-from config import ENCODING, HOST, PORT, ROLE_USER, SERVER_CREATED, SERVER_VERSION, USERS_FILE_MODE
+from config import (
+    ENCODING,
+    HOST,
+    PORT,
+    ROLE_ADMIN,
+    ROLE_USER,
+    SERVER_CREATED,
+    SERVER_VERSION,
+    USERS_FILE_MODE,
+)
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
@@ -169,16 +178,67 @@ class HandleRequestTest(unittest.TestCase):
             "status": "error", "command": "login", "message": "Invalid username or password",
         })
 
+    def add_user(self, username, role=ROLE_USER):
+        self.server.users.create_user(username, "secret123", role=role)
+
     def test_stop_clears_running(self):
+        self.add_user("root", ROLE_ADMIN)
         self.server.running = True
-        response = self.handle({"command": "stop"})
+        response = self.handle({"command": "stop"}, user="root")
         self.assertEqual(response["status"], "ok")
         self.assertFalse(self.server.running)
 
     def test_stop_requires_login(self):
         self.server.running = True
-        self.assertEqual(self.handle({"command": "stop"}, user=None)["status"], "error")
+        response = self.handle({"command": "stop"}, user=None)
+        self.assertEqual(response["status"], "error")
+        self.assertIn("Login required", response["message"])  # not "Admin only"
         self.assertTrue(self.server.running)
+
+    def test_stop_is_admin_only(self):
+        self.add_user("alice")
+        self.server.running = True
+        response = self.handle({"command": "stop"}, user="alice")
+        self.assertEqual(response, {"status": "error", "command": "stop", "message": "Admin only"})
+        self.assertTrue(self.server.running)
+        self.assertEqual(self.handle({"command": "info"}, user="alice")["status"], "ok")
+
+    def test_role_is_read_on_every_request(self):
+        # A role changed in the store counts on the next request, without logging in again.
+        self.add_user("alice")
+        self.server.running = True
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
+        self.server.users.users["alice"]["role"] = ROLE_ADMIN  # what "promote" (task 2.1) will do
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "ok")
+        self.server.users.users["alice"]["role"] = ROLE_USER
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
+
+    def test_account_missing_from_the_store_is_not_an_admin(self):
+        self.assertEqual(self.handle({"command": "stop"}, user="ghost")["message"], "Admin only")
+
+    def test_unknown_access_level_denies(self):
+        # Deny by default: a typo in a level must lock the command, even for an admin.
+        self.add_user("root", ROLE_ADMIN)
+        handler, description, _ = self.server.commands["info"]
+        self.server.commands["info"] = (handler, description, "Admin")  # not "admin"
+        response = self.handle({"command": "info"}, user="root")
+        self.assertEqual(response, {"status": "error", "command": "info", "message": "Permission denied"})
+        self.assertNotIn("info", self.handle({"command": "help"}, user="root")["data"])
+
+    def test_unknown_role_is_not_an_admin(self):
+        for role in ("Admin", "superadmin", None, ["admin"]):
+            with self.subTest(role=role):
+                self.server.users.users["odd"] = {"role": role}
+                self.assertEqual(self.handle({"command": "stop"}, user="odd")["message"], "Admin only")
+
+    def test_help_lists_only_what_the_caller_may_run(self):
+        self.add_user("alice")
+        self.add_user("root", ROLE_ADMIN)
+        everyone = {"register", "login", "help"}
+        users = everyone | {"logout", "uptime", "info"}
+        for user, expected in ((None, everyone), ("alice", users), ("root", users | {"stop"})):
+            with self.subTest(user=user):
+                self.assertEqual(set(self.handle({"command": "help"}, user=user)["data"]), expected)
 
 
 class ServerCloseTest(unittest.TestCase):
@@ -465,7 +525,7 @@ class ServerTest(unittest.TestCase):
             return
         try:
             self.connect()
-            self.login_as("teardown")
+            self.login_as_admin("teardown")
             self.request("stop")
         finally:
             self.server.running = False  # fallback: the accept loop exits within a second
@@ -504,6 +564,16 @@ class ServerTest(unittest.TestCase):
         self.register(username, password)
         return self.login(username, password)
 
+    def login_as_admin(self, username="root", password="secret123"):
+        """Create an admin in the store (if needed) and log in, so admin commands can be used.
+
+        ``register`` only makes users; on a real server the first admin comes from the
+        terminal (``admin_setup.py``).
+        """
+        if username not in self.server.users.users:
+            self.server.users.create_user(username, password, role=ROLE_ADMIN)
+        return self.login(username, password)
+
     def test_listening_is_set_only_while_serving(self):
         server = Server(port=0, users=UserStore(self.users_path, iterations=1_000),
                         tls_context=make_server_context(TEST_CERT, TEST_KEY))
@@ -530,8 +600,13 @@ class ServerTest(unittest.TestCase):
         response = self.request("info")
         self.assertEqual(response["data"], {"version": SERVER_VERSION, "created": SERVER_CREATED})
 
-    def test_help_logged_in_lists_all_commands(self):
+    def test_help_for_a_user_leaves_out_admin_commands(self):
         self.login_as()
+        response = self.request("help")
+        self.assertEqual(set(response["data"]), {"register", "login", "logout", "uptime", "info", "help"})
+
+    def test_help_for_an_admin_lists_all_commands(self):
+        self.login_as_admin()
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
@@ -608,7 +683,7 @@ class ServerTest(unittest.TestCase):
         # Request smuggling: padding up to the limit, then a valid command on the same line.
         # If the session went on, the next read would return just the command and run it.
         self.server.max_message_size = 200
-        self.login_as()
+        self.login_as_admin()  # an admin, so a smuggled stop would really stop the server
         self.sock.sendall(b"x" * 201 + b'{"command": "stop"}\n')
         self.assertIn("too long", receive_message(self.sock_file)["message"])
         with self.assertRaises(ConnectionClosed):
@@ -772,7 +847,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.login("alice")["message"], self.login("nobody")["message"])
 
     def test_stop(self):
-        self.login_as()
+        self.login_as_admin()
         response = self.request("stop")
         self.assertEqual(response["status"], "ok")
         self.assertEqual(response["command"], "stop")
@@ -781,7 +856,7 @@ class ServerTest(unittest.TestCase):
 
     def test_stop_without_final_newline_does_not_stop_the_server(self):
         # "No \n, no message": a complete JSON object cut off by a close must not run.
-        self.login_as()
+        self.login_as_admin()  # an admin, so the stop would really stop the server if it ran
         with self.assertLogs("server", level="WARNING") as logs:
             self.sock.sendall(b'{"command": "stop"}')
             self.disconnect()
@@ -789,6 +864,13 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.thread.is_alive())
         self.assertIn("unterminated", logs.output[0])
         self.assertNotIn("stop", logs.output[0])  # the content is never logged
+
+    def test_stop_by_a_user_is_refused_and_the_session_goes_on(self):
+        self.login_as()
+        response = self.request("stop")
+        self.assertEqual(response, {"status": "error", "command": "stop", "message": "Admin only"})
+        self.assertEqual(self.request("info")["status"], "ok")  # same session, still served
+        self.assertTrue(self.thread.is_alive())
 
     def assert_server_still_serves(self):
         self.connect()

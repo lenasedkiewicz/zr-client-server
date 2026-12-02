@@ -88,6 +88,15 @@ class UserStore:
         }
         self._save()
 
+    def role_of(self, username):
+        """Return the stored role of ``username``, or ``None`` if there is no such account.
+
+        The value is returned as stored, so the caller compares it with a known role and
+        anything else (a typo, ``null``, a list) never matches one.
+        """
+        record = self.users.get(username) if isinstance(username, str) else None
+        return record.get("role") if isinstance(record, dict) else None
+
     def has_admin(self):
         """Return True if at least one account has the admin role."""
         return any(record.get("role", ROLE_USER) == ROLE_ADMIN for record in self.users.values())

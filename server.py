@@ -1,7 +1,8 @@
 """TCP server with user accounts that answers commands with JSON.
 
-A new connection starts logged out: only the commands marked ``requires_login=False``
-(help, register, login) work until the client logs in.
+Every command has an access level: ``public`` (help, register, login), ``user`` (any
+logged-in account) or ``admin``. A new connection starts logged out, so only the public
+commands work until the client logs in.
 
 Every connection is wrapped in TLS; the server refuses to start without a certificate.
 """
@@ -23,6 +24,7 @@ from config import (
     LOG_LEVEL,
     MAX_MESSAGE_SIZE,
     PORT,
+    ROLE_ADMIN,
     SERVER_CREATED,
     SERVER_VERSION,
     TLS_CERT_FILE,
@@ -37,6 +39,11 @@ logger = logging.getLogger(__name__)
 # Importing this module must stay silent: without a handler here, Python's last-resort
 # handler would print warnings to stderr in anything that imports it (the tests).
 logger.addHandler(logging.NullHandler())
+
+# Who may run a command. Only these three grant anything: any other value denies.
+ACCESS_PUBLIC = "public"  # anyone, logged in or not
+ACCESS_USER = "user"  # any logged-in account
+ACCESS_ADMIN = "admin"  # a logged-in account whose stored role is admin
 
 OPENSSL_COMMAND = (
     'MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes '
@@ -101,16 +108,41 @@ class Server:
             # The caller never gets a Server to close, so the half-built socket is ours to close.
             self.sock.close()
             raise
-        # name -> (handler, description, requires_login)
+        # name -> (handler, description, access level)
         self.commands = {
-            "register": (self.cmd_register, "Creates a user account: register <username>", False),
-            "login": (self.cmd_login, "Logs in to an account: login <username>", False),
-            "logout": (self.cmd_logout, "Logs out of the current account", True),
-            "uptime": (self.cmd_uptime, "Returns how long the server has been running", True),
-            "info": (self.cmd_info, "Returns the server version and its creation date", True),
-            "help": (self.cmd_help, "Returns the list of commands you can use now", False),
-            "stop": (self.cmd_stop, "Stops both the server and the client", True),
+            "register": (
+                self.cmd_register, "Creates a user account: register <username>", ACCESS_PUBLIC,
+            ),
+            "login": (self.cmd_login, "Logs in to an account: login <username>", ACCESS_PUBLIC),
+            "logout": (self.cmd_logout, "Logs out of the current account", ACCESS_USER),
+            "uptime": (
+                self.cmd_uptime, "Returns how long the server has been running", ACCESS_USER,
+            ),
+            "info": (
+                self.cmd_info, "Returns the server version and its creation date", ACCESS_USER,
+            ),
+            "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
+            "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
         }
+
+    def may_run(self, level, session):
+        """Return True if the session may run a command with access level ``level``.
+
+        The only place that decides access: ``handle_request`` enforces it and ``help``
+        lists with it, so the two can't disagree. Deny by default: a level not handled
+        here grants nothing. The role is looked up in the store on every call, not kept
+        in the session, so a role change counts on the caller's next request.
+        """
+        if level == ACCESS_PUBLIC:
+            return True
+        user = session["user"]
+        if user is None:
+            return False
+        if level == ACCESS_USER:
+            return True
+        if level == ACCESS_ADMIN:
+            return self.users.role_of(user) == ROLE_ADMIN
+        return False
 
     def cmd_uptime(self, args, session):
         seconds = self.clock() - self.start_time
@@ -123,11 +155,10 @@ class Server:
         return {"version": SERVER_VERSION, "created": SERVER_CREATED}
 
     def cmd_help(self, args, session):
-        logged_in = session["user"] is not None
         return {
             name: description
-            for name, (_, description, requires_login) in self.commands.items()
-            if logged_in or not requires_login
+            for name, (_, description, level) in self.commands.items()
+            if self.may_run(level, session)
         }
 
     def cmd_register(self, args, session):
@@ -177,13 +208,16 @@ class Server:
         name = request["command"].strip().lower()
         if name not in self.commands:
             return {"status": "error", "message": f"Unknown command: {name}"}
-        handler, _, requires_login = self.commands[name]
-        if requires_login and session["user"] is None:
-            return {
-                "status": "error",
-                "command": name,
-                "message": "Login required: use 'login <username>' or 'register <username>'",
-            }
+        handler, _, level = self.commands[name]
+        if not self.may_run(level, session):
+            if session["user"] is None:
+                # Logged out: logging in is the useful advice, whatever the level.
+                message = "Login required: use 'login <username>' or 'register <username>'"
+            elif level == ACCESS_ADMIN:
+                message = "Admin only"
+            else:
+                message = "Permission denied"  # an unknown level: refused, and not "admin only"
+            return {"status": "error", "command": name, "message": message}
         try:
             data = handler(args, session)
         except ValueError as error:

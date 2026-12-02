@@ -1322,7 +1322,19 @@ Example: `awk '/^<<<<<<< /{p=1} p{print NR": "$0} /^>>>>>>> /{p=0}' tests/test_s
 PowerShell: `Select-String -Pattern '^<<<<<<<' -Context 0,20 <file>` shows each match plus
 the next 20 lines (no exact range).
 
-*First used in 008*
+A condition can stand where the pattern goes. `length` is the current line's length,
+`FILENAME` the file's name and `FNR` the line number within that file (`NR` keeps
+counting across files).
+
+Example (038: lines a change made too long):
+`awk 'length > 99 {print FILENAME":"FNR": "length}' server.py users.py`.
+On a diff, `git diff -U0 server.py | awk '/^\+/ && length > 100'` shows only added lines
+that are long (`+` counts as one character).
+
+PowerShell: `Select-String -Path server.py -Pattern '^.{100,}'` (lines of 100 or more
+characters).
+
+*First used in 008; the length condition added in 038*
 
 ### cut: keep part of each line
 
