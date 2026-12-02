@@ -43,6 +43,14 @@ class StorageError(Exception):
     """
 
 
+class UsersFileError(Exception):
+    """The users file exists but can't be used: unreadable, not JSON, or the wrong shape.
+
+    Raised at load time, so the server refuses to start instead of failing at the first
+    request that touches a bad record. The message names the file and the first problem.
+    """
+
+
 class UserStore:
     def __init__(self, path=USERS_FILE, iterations=PBKDF2_ITERATIONS):
         self.path = path
@@ -50,11 +58,54 @@ class UserStore:
         self.users = self._load()
 
     def _load(self):
+        """Read the file and check its shape; return ``{}`` if it doesn't exist yet.
+
+        A file this program wrote is still input when it's read back: a hand edit, a bug or
+        a bad disk can break it. Checking here, once, means every later reader can trust a
+        record, and a broken file stops the start-up instead of a request. Raises
+        ``UsersFileError`` naming the file and the first problem.
+        """
         try:
             with open(self.path, encoding=ENCODING) as f:
-                return json.load(f)
+                users = json.load(f)
         except FileNotFoundError:
             return {}
+        except OSError as error:  # a folder in its place, no read permission
+            raise UsersFileError(f"{self.path} can't be read: {error}") from error
+        except ValueError as error:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
+            raise UsersFileError(f"{self.path} is not valid UTF-8 JSON: {error}") from error
+        if not isinstance(users, dict):
+            raise UsersFileError(f"{self.path} must hold a JSON object of accounts")
+        for username, record in users.items():
+            if not self._is_valid_record(record):
+                raise UsersFileError(
+                    f"{self.path}: account '{username}' is not a valid record "
+                    '(needs a hex "salt" and "hash" and a positive whole "iterations")'
+                )
+        return users
+
+    @staticmethod
+    def _is_valid_record(record):
+        """Return True if ``record`` has what ``verify_password`` reads.
+
+        ``role`` and ``protected`` aren't checked: an odd value grants nothing, and admins
+        see it as stored in ``users``.
+        """
+        if not isinstance(record, dict):
+            return False
+        iterations = record.get("iterations")
+        # bool is a subclass of int, so true would pass as 1 without the explicit check.
+        if type(iterations) is not int or iterations < 1:
+            return False
+        for field in ("salt", "hash"):
+            value = record.get(field)
+            if not isinstance(value, str):
+                return False
+            try:
+                bytes.fromhex(value)
+            except ValueError:
+                return False
+        return True
 
     def _save(self):
         """Write ``self.users`` to the file; raise ``StorageError`` if that fails.

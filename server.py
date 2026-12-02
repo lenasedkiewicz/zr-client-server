@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from admin_setup import SAVE_FAILED_HINT, ensure_admin
+from admin_setup import BROKEN_FILE_HINT, SAVE_FAILED_HINT, ensure_admin
 from config import (
     CLIENT_IDLE_TIMEOUT,
     HOST,
@@ -34,7 +34,7 @@ from config import (
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from throttle import LoginThrottle
-from users import StorageError, UserExistsError, UserStore
+from users import StorageError, UserExistsError, UserStore, UsersFileError
 
 logger = logging.getLogger(__name__)
 # Importing this module must stay silent: without a handler here, Python's last-resort
@@ -425,8 +425,16 @@ def main():
               "in the project folder:")
         print(f"  {OPENSSL_COMMAND}")
         sys.exit(1)
+    # Loaded before binding, and in its own try: an unreadable users file is an OSError too,
+    # which the bind error handling below would report as a port problem.
     try:
-        server = Server(host=HOST, port=PORT, tls_context=tls_context)
+        users = UserStore()
+    except UsersFileError as error:
+        print(error)
+        print(BROKEN_FILE_HINT)
+        sys.exit(1)
+    try:
+        server = Server(host=HOST, port=PORT, users=users, tls_context=tls_context)
     except OSError as error:
         # bind() failed. Compare the error code, not the text: the OS message is localised
         # (and 10048 on Windows is errno.EADDRINUSE there, so one check covers both systems).

@@ -9,11 +9,11 @@ import subprocess
 import sys
 import time
 
-from admin_setup import SAVE_FAILED_HINT, ensure_admin
+from admin_setup import BROKEN_FILE_HINT, SAVE_FAILED_HINT, ensure_admin
 from client import check_response, make_client_context
 from config import EXIT_INTERRUPTED, EXIT_LAUNCHER_FAILED, HOST, PORT, TLS_CERT_FILE, USERS_FILE
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
-from users import StorageError, UserStore
+from users import StorageError, UserStore, UsersFileError
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SERVER_SCRIPT = os.path.join(BASE_DIR, "server.py")
@@ -173,6 +173,10 @@ def start_server():
         ensure_admin(UserStore(os.path.join(BASE_DIR, USERS_FILE)))
     except RuntimeError as error:  # no terminal to ask in
         print(error)
+        sys.exit(EXIT_LAUNCHER_FAILED)
+    except UsersFileError as error:  # users.json is broken: the server would refuse it too
+        print(error)
+        print(BROKEN_FILE_HINT)
         sys.exit(EXIT_LAUNCHER_FAILED)
     except StorageError as error:  # users.json can't be written: the server would fail too
         print(error)

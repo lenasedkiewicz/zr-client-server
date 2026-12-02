@@ -34,7 +34,7 @@ from config import (
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
-from users import StorageError, UserStore
+from users import StorageError, UserStore, UsersFileError
 
 # Test-only certificates (see tests/certs/README.md) - never used outside the tests.
 CERTS_DIR = os.path.join(os.path.dirname(__file__), "certs")
@@ -416,18 +416,19 @@ class PortExclusivityTest(unittest.TestCase):
 class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
-    def run_main(self, make_context=None, admin_error=None):
+    def run_main(self, make_context=None, admin_error=None, users_error=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
-        certificate's context, because ``server.crt`` is not in CI. ``admin_error``, if
-        given, is raised by the stand-in for ``ensure_admin``.
+        certificate's context, because ``server.crt`` is not in CI. ``admin_error`` and
+        ``users_error``, if given, are raised by the stand-ins for ``ensure_admin`` and
+        ``UserStore``.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
         output = io.StringIO()
         # main() would read the real users.json and ask for an admin; neither is under test.
-        with mock.patch("server.UserStore"), \
+        with mock.patch("server.UserStore", side_effect=users_error), \
                 mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
@@ -441,6 +442,12 @@ class ServerMainTest(unittest.TestCase):
         output = self.run_main(admin_error=error)
         self.assertIn("Could not save users.json: [Errno 13] Permission denied", output)
         self.assertIn("Check that the server may write users.json", output)
+
+    def test_broken_users_file_gives_a_message(self):
+        error = UsersFileError("users.json: account 'bob' is not a valid record")
+        output = self.run_main(users_error=error)
+        self.assertIn("account 'bob' is not a valid record", output)
+        self.assertIn("Fix or restore users.json", output)
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.

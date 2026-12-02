@@ -13,6 +13,11 @@ from config import ROLE_ADMIN, USERS_FILE
 SAVE_FAILED_HINT = (
     f"Check that the server may write {USERS_FILE} and the folder it is in, then start again."
 )
+# Printed under a UsersFileError (a broken users file) by both entry points, which then exit.
+BROKEN_FILE_HINT = (
+    f"Fix or restore {USERS_FILE}, or move it away to start with no accounts "
+    "(the server will then ask for a new admin)."
+)
 
 
 def ensure_admin(store, ask_username=input, ask_password=getpass.getpass, interactive=None):

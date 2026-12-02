@@ -117,7 +117,9 @@ question to check:
   and step 13; *fixed in step 19, task 1.1: `stop` is admin-only*).
 - **Area 6:** `users.py:35`. `_load` handles a missing file but not an invalid one, and
   `verify_password` (`users.py:88`) reads `record["hash"]`, `["salt"]` and `["iterations"]`
-  from that file. A damaged file is a traceback at start-up or a `KeyError` during login.
+  from that file. A damaged file is a traceback at start-up or a `KeyError` during login
+  (*fixed in step 20: `_load` checks the file's shape and the server refuses to start with
+  a message naming the file and the bad account*).
   The write side is already done well: owner-only temporary file, then `os.replace`
   (`users.py:42`).
 - **Area 7:** `run.py` and `server.py` each build a `UserStore` on the same file, and both

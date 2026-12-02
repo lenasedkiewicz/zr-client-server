@@ -20,7 +20,7 @@ import run
 from client import make_client_context
 from config import HOST, MAX_MESSAGE_SIZE
 from server import Server, make_server_context
-from users import StorageError, UserStore
+from users import StorageError, UserStore, UsersFileError
 
 CERTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs")
 TEST_CERT = os.path.join(CERTS_DIR, "test-server.crt")
@@ -210,6 +210,15 @@ class ExitCodeTest(LauncherTestCase):
         self.assertEqual(code, run.EXIT_LAUNCHER_FAILED)
         self.assertIn("Could not save users.json: denied", output)
         self.assertIn("Check that the server may write users.json", output)
+        self.start_background.assert_not_called()
+
+    def test_broken_users_file_is_a_launcher_failure(self):
+        error = UsersFileError("users.json is not valid JSON")
+        with mock.patch("run.UserStore", side_effect=error):
+            code, output = self.run_main()
+        self.assertEqual(code, run.EXIT_LAUNCHER_FAILED)
+        self.assertIn("users.json is not valid JSON", output)
+        self.assertIn("Fix or restore users.json", output)
         self.start_background.assert_not_called()
 
     def test_end_of_input_at_the_admin_prompt_is_a_launcher_failure(self):

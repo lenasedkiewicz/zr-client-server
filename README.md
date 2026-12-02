@@ -92,7 +92,7 @@ codes are the launcher's own, from before the client starts:
 
 | Code | Meaning |
 |------|---------|
-| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
+| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
 | 130 | Ctrl+C anywhere outside the client: at the admin prompt, while checking or starting the server, or while stopping it. A background server is stopped first |
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
@@ -122,7 +122,10 @@ Later starts skip this. Create the admin with the server stopped: the server rea
 A server started without a terminal (e.g. in the background) refuses to start until an
 admin exists. If creating or marking the admin can't save `users.json` (a read-only file or
 folder, a full disk), the server prints the file and the error, says to check that it may
-write there, and exits with code 1 before it listens.
+write there, and exits with code 1 before it listens. A `users.json` it can't use (not
+readable, not JSON, or an account without its salt, hash and iteration count) is refused
+the same way, naming the first bad account. Fix or restore the file, or move it away to
+start again with no accounts.
 
 A new connection is logged out. Create an account once, then log in:
 
@@ -331,7 +334,8 @@ zr-client-server/
 │   ├── test_client.py
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
-│   └── test_server.py
+│   ├── test_server.py
+│   └── test_users.py  # loading users.json: a broken file is refused
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

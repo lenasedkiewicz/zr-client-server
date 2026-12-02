@@ -41,7 +41,8 @@ zr-client-server/
 │   ├── test_client.py   # client errors and timeouts, with mocks (step 16, batch 7)
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
-│   └── test_server.py   # unittest (stdlib) end-to-end tests
+│   ├── test_server.py   # unittest (stdlib) end-to-end tests
+│   └── test_users.py    # loading users.json: a broken file is refused (step 20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -534,7 +535,14 @@ One fix per commit, test first.
 - **Docs drift:** concept 005 still said any logged-in user may `stop`; the `users` help
   text promised "every" account; the project trees didn't mention the superadmin.
   Commit: `docs: fix drift found by the batch 1 pre-review`.
-- **Next:** `has_admin` on a record that isn't an object.
+- **A broken `users.json` is a traceback, or a `KeyError` at login** (existed before
+  batch 1). `_load` trusted the file. It now raises `UsersFileError` (chained to the
+  original error) for a file that can't be read, isn't UTF-8 JSON, isn't an object, or has
+  a record without a hex `salt` and `hash` and a positive whole `iterations`. `role` and
+  `protected` aren't checked: odd values grant nothing. `server.main` loads the store
+  before binding, so an unreadable file is no longer reported as a port problem; both entry
+  points print the error and `BROKEN_FILE_HINT` and exit (1 and 2).
+  Commit: `fix: refuse to start with a broken users file`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
