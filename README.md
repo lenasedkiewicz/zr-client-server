@@ -92,7 +92,7 @@ codes are the launcher's own, from before the client starts:
 
 | Code | Meaning |
 |------|---------|
-| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
+| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
 | 130 | Ctrl+C anywhere outside the client: at the admin prompt, while checking or starting the server, or while stopping it. A background server is stopped first |
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
@@ -120,7 +120,9 @@ admins and none is protected, the first one in the file is marked, with a warnin
 Later starts skip this. Create the admin with the server stopped: the server reads
 `users.json` only when it starts, and its next save would overwrite changes made meanwhile.
 A server started without a terminal (e.g. in the background) refuses to start until an
-admin exists.
+admin exists. If creating or marking the admin can't save `users.json` (a read-only file or
+folder, a full disk), the server prints the file and the error, says to check that it may
+write there, and exits with code 1 before it listens.
 
 A new connection is logged out. Create an account once, then log in:
 

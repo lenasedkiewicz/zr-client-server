@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from admin_setup import ensure_admin
+from admin_setup import SAVE_FAILED_HINT, ensure_admin
 from config import (
     CLIENT_IDLE_TIMEOUT,
     HOST,
@@ -440,6 +440,11 @@ def main():
             ensure_admin(server.users)
         except RuntimeError as error:  # no terminal to ask in (e.g. started in the background)
             print(error)
+            sys.exit(1)
+        except StorageError as error:
+            # Refuse to start: a server that can't save users.json fails at its first register.
+            print(error)
+            print(SAVE_FAILED_HINT)
             sys.exit(1)
         except (KeyboardInterrupt, EOFError):
             print("\nAdmin setup cancelled - server not started")

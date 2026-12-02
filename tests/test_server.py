@@ -34,7 +34,7 @@ from config import (
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
-from users import UserStore
+from users import StorageError, UserStore
 
 # Test-only certificates (see tests/certs/README.md) - never used outside the tests.
 CERTS_DIR = os.path.join(os.path.dirname(__file__), "certs")
@@ -416,23 +416,31 @@ class PortExclusivityTest(unittest.TestCase):
 class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
-    def run_main(self, make_context=None):
+    def run_main(self, make_context=None, admin_error=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
-        certificate's context, because ``server.crt`` is not in CI.
+        certificate's context, because ``server.crt`` is not in CI. ``admin_error``, if
+        given, is raised by the stand-in for ``ensure_admin``.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
         output = io.StringIO()
         # main() would read the real users.json and ask for an admin; neither is under test.
-        with mock.patch("server.UserStore"), mock.patch("server.ensure_admin"), \
+        with mock.patch("server.UserStore"), \
+                mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
             with self.assertRaises(SystemExit) as raised:
                 server_module.main()
         self.assertEqual(raised.exception.code, 1)
         return output.getvalue()
+
+    def test_users_file_that_cant_be_saved_gives_a_message(self):
+        error = StorageError("Could not save users.json: [Errno 13] Permission denied")
+        output = self.run_main(admin_error=error)
+        self.assertIn("Could not save users.json: [Errno 13] Permission denied", output)
+        self.assertIn("Check that the server may write users.json", output)
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.

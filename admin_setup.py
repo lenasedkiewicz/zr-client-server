@@ -7,15 +7,25 @@ Access to a terminal on the server machine is the proof of authority instead.
 import getpass
 import sys
 
-from config import ROLE_ADMIN
+from config import ROLE_ADMIN, USERS_FILE
+
+# Printed under a StorageError by both entry points (server.py, run.py), which then exit.
+SAVE_FAILED_HINT = (
+    f"Check that the server may write {USERS_FILE} and the folder it is in, then start again."
+)
 
 
 def ensure_admin(store, ask_username=input, ask_password=getpass.getpass, interactive=None):
-    """Create an admin in ``store`` if none exists; return the new username, or ``None``.
+    """Make sure ``store`` has an admin, and that one admin is protected (the superadmin).
+
+    With no admin, asks for one at the terminal and creates it protected; returns its
+    username. With an admin already, marks the first one as protected if none is (a file
+    from before the flag) and returns ``None``. Either way the file may be written.
 
     Asks again after invalid input. Raises ``RuntimeError`` when an admin is needed but
-    there is no terminal to ask in. ``KeyboardInterrupt``/``EOFError`` from the prompts
-    propagate, so the caller can abort the start.
+    there is no terminal to ask in, and ``StorageError`` when the file can't be written (no
+    second attempt: the cause is outside the prompt). ``KeyboardInterrupt``/``EOFError``
+    from the prompts propagate, so the caller can abort the start.
     """
     if store.has_admin():
         report_marked_superadmin(store, store.mark_superadmin())

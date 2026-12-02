@@ -87,6 +87,13 @@ class EnsureAdminTest(StoreTestCase):
         self.assertIsInstance(caught.exception, ValueError)
         self.assertIn("already exists", str(caught.exception))
 
+    def test_failed_save_ends_the_setup_without_asking_again(self):
+        os.mkdir(self.path + ".tmp")
+        # One set of answers only: asking again would raise StopIteration, not StorageError.
+        with self.assertRaises(StorageError):
+            self.run_setup(["root"], ["secret123", "secret123"])
+        self.assertFalse(self.store.has_admin())
+
     def test_failed_create_is_undone_in_memory(self):
         os.mkdir(self.path + ".tmp")  # the save can't create its temporary file
         with self.assertRaises(StorageError) as caught:
@@ -164,6 +171,12 @@ class SuperadminTest(StoreTestCase):
         self.assertFalse(self.store.is_protected("alice"))
         self.assertFalse(self.store.is_protected("nobody"))
         self.assertFalse(self.store.is_protected(None))
+
+    def test_failed_mark_ends_the_setup(self):
+        self.write_old_file(("root", ROLE_ADMIN),)
+        os.mkdir(self.path + ".tmp")
+        with self.assertRaises(StorageError):
+            self.run_setup([], [], interactive=False)
 
     def test_failed_mark_leaves_the_record_as_it_was(self):
         self.write_old_file(("root", ROLE_ADMIN),)

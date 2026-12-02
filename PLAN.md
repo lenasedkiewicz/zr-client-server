@@ -525,8 +525,13 @@ One fix per commit, test first.
   "The server could not save the change". The session and the server go on. Known gap:
   while saves fail, `register` answers a taken name as usual and a free one with the error.
   Commit: `fix: keep serving when the users file can't be saved`.
-- **Next:** a clear message instead of a traceback when the start-up save fails; the
-  docstring and docs drift; `has_admin` on a record that isn't an object.
+- **A failed save at start-up ends in a traceback** (important, made more likely by task
+  1.2, which writes the file on every start with an older `users.json`). `server.main` and
+  `run.start_server` catch `StorageError` from `ensure_admin`, print it with
+  `SAVE_FAILED_HINT` and exit (1 and 2). The server refuses to start rather than fail at
+  its first `register`. `ensure_admin`'s docstring now says what it writes and raises.
+  Commit: `fix: explain a users file that can't be saved at start-up`.
+- **Next:** the docs drift; `has_admin` on a record that isn't an object.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
