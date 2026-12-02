@@ -530,6 +530,8 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
    `login alice` with a wrong password → "Invalid username or password"; with the right
    one → prompt becomes `alice> ` and `help` lists every command except `stop`.
    *(step 19)* `stop` as `alice` → "Admin only", and the session goes on (`info` works).
+   `users` as `alice` → "Admin only"; as the admin → every account with its role, the
+   admin `"protected": true`, and no `hash` or `salt`.
    `logout` → back to `> `.
 8. *(step 10)* Without `server.crt`/`server.key` the server refuses to start and prints the
    `openssl` command. With them, client and server work as before; a capture (Wireshark on

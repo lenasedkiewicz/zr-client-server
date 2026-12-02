@@ -147,6 +147,7 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
 | `stop`   | admin | Stops both the server and the client |
+| `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
 
 Access levels: **public** works without logging in, **user** needs any account, and
 **admin** needs an account whose role in `users.json` is `admin`. The server checks the
@@ -212,6 +213,15 @@ Response (admin command from a user account):
 {"status": "error", "command": "stop", "message": "Admin only"}
 ```
 
+Response (`users`, as an admin; hashes and salts are never included):
+
+```json
+{"status": "ok", "command": "users", "data": {"total": 2, "users": [{"username": "root", "role": "admin", "protected": true}, {"username": "alice", "role": "user", "protected": false}]}}
+```
+
+`users` lists at most `MAX_LISTED_USERS` (200) accounts in file order, so the reply stays
+well under the 64 KiB message limit; `total` counts them all.
+
 ## User accounts
 
 Accounts are stored in `users.json` (git-ignored) next to the server. Passwords are never
@@ -262,7 +272,7 @@ Most values live in `config.py`, under the names given here.
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
-| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either | `server.py`, `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`), and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |

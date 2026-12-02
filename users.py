@@ -129,6 +129,19 @@ class UserStore:
                 return name
         return None
 
+    def list_accounts(self):
+        """Return ``{"username", "role", "protected"}`` for each account, in file order.
+
+        Built from an allowlist of fields, never by copying a record: the hash, the salt and
+        any field added later stay out. A record that isn't an object (a hand-edited file)
+        is skipped. The role is shown as stored; ``protected`` follows ``is_protected``.
+        """
+        return [
+            {"username": name, "role": record.get("role"), "protected": self.is_protected(name)}
+            for name, record in self.users.items()
+            if isinstance(record, dict)
+        ]
+
     def has_admin(self):
         """Return True if at least one account has the admin role."""
         return any(record.get("role", ROLE_USER) == ROLE_ADMIN for record in self.users.values())

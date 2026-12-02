@@ -23,6 +23,7 @@ from client import make_client_context
 from config import (
     ENCODING,
     HOST,
+    MAX_MESSAGE_SIZE,
     PORT,
     ROLE_ADMIN,
     ROLE_USER,
@@ -231,12 +232,70 @@ class HandleRequestTest(unittest.TestCase):
                 self.server.users.users["odd"] = {"role": role}
                 self.assertEqual(self.handle({"command": "stop"}, user="odd")["message"], "Admin only")
 
+    def test_users_lists_accounts_for_an_admin(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.server.users.users["root"]["protected"] = True
+        self.add_user("alice")
+        self.add_user("boss", ROLE_ADMIN)
+        response = self.handle({"command": "users"}, user="root")
+        self.assertEqual(response, {"status": "ok", "command": "users", "data": {
+            "total": 3,
+            "users": [  # file order: the order the accounts were created
+                {"username": "root", "role": ROLE_ADMIN, "protected": True},
+                {"username": "alice", "role": ROLE_USER, "protected": False},
+                {"username": "boss", "role": ROLE_ADMIN, "protected": False},
+            ],
+        }})
+
+    def test_users_never_shows_secrets(self):
+        # An allowlist: exactly these keys, so a field added to the record later can't leak.
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("alice")
+        for entry in self.handle({"command": "users"}, user="root")["data"]["users"]:
+            with self.subTest(entry=entry["username"]):
+                self.assertEqual(set(entry), {"username", "role", "protected"})
+
+    def test_users_is_admin_only(self):
+        self.add_user("alice")
+        response = self.handle({"command": "users"}, user="alice")
+        self.assertEqual(response, {"status": "error", "command": "users", "message": "Admin only"})
+        self.assertEqual(self.handle({"command": "info"}, user="alice")["status"], "ok")
+        self.assertIn("Login required", self.handle({"command": "users"}, user=None)["message"])
+
+    def test_users_list_is_capped_but_total_counts_all(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("alice")
+        self.add_user("bob")
+        with mock.patch.object(server_module, "MAX_LISTED_USERS", 2):
+            data = self.handle({"command": "users"}, user="root")["data"]
+        self.assertEqual(data["total"], 3)
+        self.assertEqual([entry["username"] for entry in data["users"]], ["root", "alice"])
+
+    def test_users_skips_a_record_that_is_not_an_object(self):
+        # A hand-edited users.json: the bad record is left out, not a crash.
+        self.add_user("root", ROLE_ADMIN)
+        self.server.users.users["broken"] = "not a record"
+        data = self.handle({"command": "users"}, user="root")["data"]
+        self.assertEqual([entry["username"] for entry in data["users"]], ["root"])
+
+    def test_a_full_users_reply_fits_in_one_message(self):
+        # Guard for MAX_LISTED_USERS: the longest possible reply must stay under the client's
+        # MAX_MESSAGE_SIZE, or listing users would end the admin's own session.
+        records = self.server.users.users
+        for number in range(server_module.MAX_LISTED_USERS):
+            records[f"{number:03d}".ljust(32, "x")] = {"role": ROLE_ADMIN, "protected": True}
+        records["root"] = {"role": ROLE_ADMIN}
+        response = self.handle({"command": "users"}, user="root")
+        self.assertEqual(len(response["data"]["users"]), server_module.MAX_LISTED_USERS)
+        self.assertLess(len(json.dumps(response).encode(ENCODING)), MAX_MESSAGE_SIZE)
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("root", ROLE_ADMIN)
         everyone = {"register", "login", "help"}
         users = everyone | {"logout", "uptime", "info"}
-        for user, expected in ((None, everyone), ("alice", users), ("root", users | {"stop"})):
+        admins = users | {"stop", "users"}
+        for user, expected in ((None, everyone), ("alice", users), ("root", admins)):
             with self.subTest(user=user):
                 self.assertEqual(set(self.handle({"command": "help"}, user=user)["data"]), expected)
 
@@ -610,7 +669,7 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop"},
+            {"register", "login", "logout", "uptime", "info", "help", "stop", "users"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -864,6 +923,13 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.thread.is_alive())
         self.assertIn("unterminated", logs.output[0])
         self.assertNotIn("stop", logs.output[0])  # the content is never logged
+
+    def test_users_over_the_network(self):
+        self.register("alice")
+        self.login_as_admin()
+        data = self.request("users")["data"]
+        self.assertEqual(data["total"], 2)
+        self.assertEqual({entry["username"] for entry in data["users"]}, {"alice", "root"})
 
     def test_stop_by_a_user_is_refused_and_the_session_goes_on(self):
         self.login_as()

@@ -24,6 +24,10 @@ ROLE_ADMIN = "admin"
 # Failed logins per username before a temporary lockout, and how long it lasts.
 MAX_FAILED_LOGINS = 5
 LOGIN_LOCKOUT_SECONDS = 60
+# Most accounts one `users` reply lists; "total" still counts them all. Registration is open,
+# so the number of accounts has no limit, but a reply must fit in MAX_MESSAGE_SIZE or the
+# client refuses it. 200 entries of the longest usernames are about 17 KB (checked by a test).
+MAX_LISTED_USERS = 200
 
 # TLS (create the pair once with openssl - see README "Setup")
 TLS_CERT_FILE = "server.crt"

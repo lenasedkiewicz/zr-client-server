@@ -22,6 +22,7 @@ from config import (
     HOST,
     LOG_FORMAT,
     LOG_LEVEL,
+    MAX_LISTED_USERS,
     MAX_MESSAGE_SIZE,
     PORT,
     ROLE_ADMIN,
@@ -123,6 +124,9 @@ class Server:
             ),
             "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
             "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
+            "users": (
+                self.cmd_users, "Lists every account with its role (admin only)", ACCESS_ADMIN,
+            ),
         }
 
     def may_run(self, level, session):
@@ -190,6 +194,11 @@ class Server:
     def cmd_logout(self, args, session):
         username, session["user"] = session["user"], None
         return {"message": f"Logged out {username}"}
+
+    def cmd_users(self, args, session):
+        accounts = self.users.list_accounts()
+        # Capped so the reply always fits in one message (MAX_LISTED_USERS in config.py).
+        return {"total": len(accounts), "users": accounts[:MAX_LISTED_USERS]}
 
     def cmd_stop(self, args, session):
         self.running = False
