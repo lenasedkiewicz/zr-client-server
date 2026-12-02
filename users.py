@@ -63,8 +63,8 @@ class UserStore:
     def _hash(password, salt, iterations):
         return hashlib.pbkdf2_hmac("sha256", password.encode(ENCODING), salt, iterations)
 
-    def create_user(self, username, password, role=ROLE_USER):
-        """Add a new user.
+    def create_user(self, username, password, role=ROLE_USER, protected=False):
+        """Add a new user. ``protected=True`` marks the superadmin (only ``admin_setup`` does).
 
         Raises ``ValueError`` with a user-facing message on bad input, and its subclass
         ``UserExistsError`` when the username is taken.
@@ -86,6 +86,9 @@ class UserStore:
             "iterations": self.iterations,
             "role": role,
         }
+        if protected:
+            # In the same save as the account, so a crash can't leave the admin unmarked.
+            self.users[username]["protected"] = True
         self._save()
 
     def role_of(self, username):
@@ -96,6 +99,35 @@ class UserStore:
         """
         record = self.users.get(username) if isinstance(username, str) else None
         return record.get("role") if isinstance(record, dict) else None
+
+    def is_protected(self, username):
+        """Return True if ``username`` is the superadmin: an admin whose ``protected`` is true.
+
+        Deny by default: only the JSON value ``true`` on an admin counts. ``"true"``, ``1``,
+        ``null``, or the flag on a regular user mean "not protected".
+        """
+        record = self.users.get(username) if isinstance(username, str) else None
+        return (
+            isinstance(record, dict)
+            and record.get("role") == ROLE_ADMIN
+            and record.get("protected") is True
+        )
+
+    def mark_superadmin(self):
+        """Mark the first admin in the file as protected if no account is; return its name.
+
+        Upgrades a users file written before the flag existed. Returns ``None``, and doesn't
+        write the file, when an account is already protected or there is no admin. JSON
+        objects load in file order, so "first" is the first admin in ``users.json``.
+        """
+        if any(self.is_protected(name) for name in self.users):
+            return None
+        for name, record in self.users.items():
+            if isinstance(record, dict) and record.get("role") == ROLE_ADMIN:
+                record["protected"] = True
+                self._save()
+                return name
+        return None
 
     def has_admin(self):
         """Return True if at least one account has the admin role."""

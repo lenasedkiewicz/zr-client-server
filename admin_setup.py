@@ -18,6 +18,7 @@ def ensure_admin(store, ask_username=input, ask_password=getpass.getpass, intera
     propagate, so the caller can abort the start.
     """
     if store.has_admin():
+        report_marked_superadmin(store, store.mark_superadmin())
         return None
     if interactive is None:
         interactive = sys.stdin is not None and sys.stdin.isatty()
@@ -33,9 +34,28 @@ def ensure_admin(store, ask_username=input, ask_password=getpass.getpass, intera
             print("Passwords do not match")
             continue
         try:
-            store.create_user(username, password, role=ROLE_ADMIN)
+            store.create_user(username, password, role=ROLE_ADMIN, protected=True)
         except ValueError as error:
             print(error)
             continue
         print(f"Admin created: {username}")
         return username
+
+
+def report_marked_superadmin(store, marked):
+    """Tell the operator which admin ``mark_superadmin`` protected; say nothing if none.
+
+    Several admins with none protected can only come from editing ``users.json`` by hand,
+    so the message says the first one was chosen, for the operator to check.
+    """
+    if marked is None:
+        return
+    admins = [
+        name for name, record in store.users.items()
+        if isinstance(record, dict) and record.get("role") == ROLE_ADMIN
+    ]
+    if len(admins) > 1:
+        print(f"Warning: {len(admins)} admins and none protected. Marked '{marked}', the first "
+              "in users.json, as the protected admin (superadmin).")
+    else:
+        print(f"Marked admin '{marked}' as protected (superadmin)")

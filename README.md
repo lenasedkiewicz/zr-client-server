@@ -111,6 +111,12 @@ Repeat password:
 Admin created: root
 ```
 
+This first admin is the **superadmin**: its record has `"protected": true`, and later
+steps let it demote other admins while nobody can demote or remove it. A `users.json` from
+before this flag existed is upgraded on the next start: the server marks its admin and says
+so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited file has several
+admins and none is protected, the first one in the file is marked, with a warning.
+
 Later starts skip this. Create the admin with the server stopped: the server reads
 `users.json` only when it starts, and its next save would overwrite changes made meanwhile.
 A server started without a terminal (e.g. in the background) refuses to start until an
@@ -213,7 +219,8 @@ saved: each user gets a random salt and the file keeps a PBKDF2-HMAC-SHA256 hash
 (600,000 iterations). On Linux and macOS the file is created readable only by its owner
 (mode `0o600`). Usernames are 3–32 letters, digits or `_`; passwords need at least
 8 characters. Each account has a role, `user` (everyone who registers) or `admin` (created
-on first start); admin-only commands come in a later step.
+on first start), and the first admin is also `"protected": true` (see "First use"). Only an
+admin may run admin commands such as `stop` (see "Commands").
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username

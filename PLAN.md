@@ -539,8 +539,10 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
    right password, says "Too many failed logins, try again in N s"; reconnecting doesn't
    help; after a minute the right password works.
 10. *(step 13)* With no admin in `users.json` (e.g. move it away), `python server.py` asks
-    for an admin username and password before listening; the record has `"role": "admin"`.
-    The next start asks nothing. `python run.py` asks in the current terminal, then opens
+    for an admin username and password before listening; the record has `"role": "admin"`
+    and *(step 19)* `"protected": true`. The next start asks nothing. Delete the
+    `"protected"` line by hand and start again → "Marked admin '<name>' as protected
+    (superadmin)", and the line is back. `python run.py` asks in the current terminal, then opens
     the server window. Ctrl+C at the prompt → "Admin setup cancelled", server not started.
 
 ## Assumptions (adjustable)
