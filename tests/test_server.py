@@ -145,6 +145,25 @@ class HandleRequestTest(unittest.TestCase):
         self.assertTrue(self.server.users.verify_password("alice", "secret123"))
         self.assertFalse(self.server.users.verify_password("alice", "other-pass1"))
 
+    def break_saves(self):
+        """Make every save of the users file fail, as a read-only folder or a full disk would.
+
+        A directory where the temporary file goes makes the real ``os.open`` fail, on
+        Windows and Linux alike, with no mock.
+        """
+        os.mkdir(self.server.users.path + ".tmp")
+
+    def test_failed_save_gets_an_error_reply_and_changes_nothing(self):
+        self.break_saves()
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.register("alice", "secret123")
+        self.assertEqual(response, {"status": "error", "command": "register", "message": "The server could not save the change. Nothing was changed; try again later"})
+        # Memory still matches the file: the account that wasn't saved can't log in.
+        self.assertNotIn("alice", self.server.users.users)
+        self.assertFalse(self.server.users.verify_password("alice", "secret123"))
+        self.assertIn("register", logs.output[0])
+        self.assertNotIn("secret123", logs.output[0])  # the request is never logged
+
     def test_register_hashes_even_when_the_name_is_taken(self):
         # Equal work, so the response time doesn't tell the two cases apart either.
         # Counting calls instead of timing them keeps the test exact and fast.
@@ -930,6 +949,18 @@ class ServerTest(unittest.TestCase):
         data = self.request("users")["data"]
         self.assertEqual(data["total"], 2)
         self.assertEqual({entry["username"] for entry in data["users"]}, {"alice", "root"})
+
+    def test_failed_save_keeps_the_session_and_the_server(self):
+        tmp_dir = self.users_path + ".tmp"
+        os.mkdir(tmp_dir)  # every save fails until it is removed
+        with self.assertLogs("server", level="WARNING"):
+            response = self.register()
+        self.assertEqual(response["status"], "error")
+        self.assertEqual(self.request("help")["status"], "ok")  # same session, still served
+        os.rmdir(tmp_dir)
+        self.disconnect()
+        self.assert_server_still_serves()  # a new client, and saving works again
+        self.assertTrue(self.thread.is_alive())
 
     def test_stop_by_a_user_is_refused_and_the_session_goes_on(self):
         self.login_as()

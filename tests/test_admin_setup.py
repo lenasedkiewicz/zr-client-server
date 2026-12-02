@@ -10,7 +10,7 @@ from unittest import mock
 
 from admin_setup import ensure_admin
 from config import ROLE_ADMIN, ROLE_USER
-from users import UserExistsError, UserStore
+from users import StorageError, UserExistsError, UserStore
 
 
 def answers(*values):
@@ -87,6 +87,15 @@ class EnsureAdminTest(StoreTestCase):
         self.assertIsInstance(caught.exception, ValueError)
         self.assertIn("already exists", str(caught.exception))
 
+    def test_failed_create_is_undone_in_memory(self):
+        os.mkdir(self.path + ".tmp")  # the save can't create its temporary file
+        with self.assertRaises(StorageError) as caught:
+            self.store.create_user("alice", "secret123")
+        self.assertNotIn("alice", self.store.users)
+        self.assertIsInstance(caught.exception.__cause__, OSError)
+        # Not a ValueError: the server turns those into replies, and this message names a path.
+        self.assertNotIsInstance(caught.exception, ValueError)
+
     def test_register_creates_regular_user(self):
         self.store.create_user("alice", "secret123")
         self.assertEqual(self.saved_role("alice"), ROLE_USER)
@@ -155,6 +164,16 @@ class SuperadminTest(StoreTestCase):
         self.assertFalse(self.store.is_protected("alice"))
         self.assertFalse(self.store.is_protected("nobody"))
         self.assertFalse(self.store.is_protected(None))
+
+    def test_failed_mark_leaves_the_record_as_it_was(self):
+        self.write_old_file(("root", ROLE_ADMIN),)
+        self.store.users["root"]["protected"] = "yes"
+        before = dict(self.store.users["root"])
+        os.mkdir(self.path + ".tmp")
+        with self.assertRaises(StorageError):
+            self.store.mark_superadmin()
+        self.assertEqual(self.store.users["root"], before)
+        self.assertFalse(self.store.is_protected("root"))
 
     def test_odd_flag_on_the_only_admin_is_replaced(self):
         self.write_old_file(("root", ROLE_ADMIN),)

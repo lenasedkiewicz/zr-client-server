@@ -34,7 +34,7 @@ from config import (
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from throttle import LoginThrottle
-from users import UserExistsError, UserStore
+from users import StorageError, UserExistsError, UserStore
 
 logger = logging.getLogger(__name__)
 # Importing this module must stay silent: without a handler here, Python's last-resort
@@ -231,6 +231,17 @@ class Server:
             data = handler(args, session)
         except ValueError as error:
             return {"status": "error", "command": name, "message": str(error)}
+        except StorageError as error:
+            # The store has undone the change, so nothing happened and the session goes on.
+            # The details (the path, the OS error) are for the operator's log, not the reply.
+            # Only the command name is logged: the request may carry a password.
+            logger.warning("Could not save the users file during '%s': %s", name, error)
+            return {
+                "status": "error",
+                "command": name,
+                "message": "The server could not save the change. Nothing was changed; "
+                           "try again later",
+            }
         return {"status": "ok", "command": name, "data": data}
 
     def handle_client(self, conn, addr):

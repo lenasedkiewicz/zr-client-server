@@ -513,6 +513,21 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
 - **Version:** new features, so the last batch bumps to `0.2.0-alpha`.
 - **Commit:** `docs: plan user management, roles and private messages (step 19)`.
 
+## Step 20 — fixes from the batch 1 pre-review
+`pre-review` on `feat/roles`, plus one crash it missed because it was outside the diff.
+One fix per commit, test first.
+
+- **A failed save stops the server** (critical, existed before batch 1). `_save`'s
+  `OSError` escaped `handle_request`, which runs outside the `try` in `handle_client`, so
+  one failed `register` closed the listening socket. Now `_save` raises `StorageError` (not
+  a `ValueError`: its message has a path), `create_user` and `mark_superadmin` undo their
+  change in memory, and `handle_request` logs a warning (command name only) and replies
+  "The server could not save the change". The session and the server go on. Known gap:
+  while saves fail, `register` answers a taken name as usual and a free one with the error.
+  Commit: `fix: keep serving when the users file can't be saved`.
+- **Next:** a clear message instead of a traceback when the start-up save fails; the
+  docstring and docs drift; `has_admin` on a record that isn't an object.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
@@ -544,8 +559,13 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
     for an admin username and password before listening; the record has `"role": "admin"`
     and *(step 19)* `"protected": true`. The next start asks nothing. Delete the
     `"protected"` line by hand and start again → "Marked admin '<name>' as protected
-    (superadmin)", and the line is back. `python run.py` asks in the current terminal, then opens
-    the server window. Ctrl+C at the prompt → "Admin setup cancelled", server not started.
+    (superadmin)", and the line is back. `python run.py` asks in the current terminal, then
+    opens the server window. Ctrl+C at the prompt → "Admin setup cancelled", server not
+    started.
+11. *(step 20)* With the server running, create a folder named `users.json.tmp` next to
+    `users.json` (every save now fails). `register bob` → "The server could not save the
+    change…", the server log shows a warning, and `info` still works. Remove the folder:
+    `register bob` works.
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

@@ -34,6 +34,15 @@ class UserExistsError(ValueError):
     """
 
 
+class StorageError(Exception):
+    """The users file couldn't be written; the change was undone in memory.
+
+    Raised for any ``OSError`` while saving (a read-only file or folder, a full disk), which
+    stays available as ``__cause__``. Deliberately not a ``ValueError``: the server turns a
+    ``ValueError``'s message into a reply, and this message names a file path.
+    """
+
+
 class UserStore:
     def __init__(self, path=USERS_FILE, iterations=PBKDF2_ITERATIONS):
         self.path = path
@@ -48,16 +57,24 @@ class UserStore:
             return {}
 
     def _save(self):
+        """Write ``self.users`` to the file; raise ``StorageError`` if that fails.
+
+        Callers change ``self.users`` first and undo the change when this raises, so memory
+        always matches the file.
+        """
         # Write to a temporary file and swap it in, so a crash mid-write
         # never leaves a half-written users file behind.
         tmp_path = self.path + ".tmp"
-        # Create the file owner-only (0o600) from the start, so the hashes are never
-        # readable by other users, not even briefly. On Windows this only sets the
-        # read-only flag; access there is governed by ACLs. The umask can only remove bits.
-        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, USERS_FILE_MODE)
-        with os.fdopen(fd, "w", encoding=ENCODING) as f:
-            json.dump(self.users, f, indent=2)
-        os.replace(tmp_path, self.path)
+        try:
+            # Create the file owner-only (0o600) from the start, so the hashes are never
+            # readable by other users, not even briefly. On Windows this only sets the
+            # read-only flag; access there is governed by ACLs. The umask can only remove bits.
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, USERS_FILE_MODE)
+            with os.fdopen(fd, "w", encoding=ENCODING) as f:
+                json.dump(self.users, f, indent=2)
+            os.replace(tmp_path, self.path)
+        except OSError as error:
+            raise StorageError(f"Could not save {self.path}: {error}") from error
 
     @staticmethod
     def _hash(password, salt, iterations):
@@ -67,7 +84,8 @@ class UserStore:
         """Add a new user. ``protected=True`` marks the superadmin (only ``admin_setup`` does).
 
         Raises ``ValueError`` with a user-facing message on bad input, and its subclass
-        ``UserExistsError`` when the username is taken.
+        ``UserExistsError`` when the username is taken. Raises ``StorageError`` if the file
+        can't be written; the account is then not created.
         """
         if not isinstance(username, str) or not re.fullmatch(USERNAME_PATTERN, username):
             raise ValueError("Username must be 3-32 characters: letters, digits or _")
@@ -89,7 +107,11 @@ class UserStore:
         if protected:
             # In the same save as the account, so a crash can't leave the admin unmarked.
             self.users[username]["protected"] = True
-        self._save()
+        try:
+            self._save()
+        except StorageError:
+            del self.users[username]  # undo, so a login can't use an account the file lacks
+            raise
 
     def role_of(self, username):
         """Return the stored role of ``username``, or ``None`` if there is no such account.
@@ -118,14 +140,20 @@ class UserStore:
 
         Upgrades a users file written before the flag existed. Returns ``None``, and doesn't
         write the file, when an account is already protected or there is no admin. JSON
-        objects load in file order, so "first" is the first admin in ``users.json``.
+        objects load in file order, so "first" is the first admin in ``users.json``. Raises
+        ``StorageError`` if the file can't be written; the record is then left as it was.
         """
         if any(self.is_protected(name) for name in self.users):
             return None
         for name, record in self.users.items():
             if isinstance(record, dict) and record.get("role") == ROLE_ADMIN:
+                previous = dict(record)
                 record["protected"] = True
-                self._save()
+                try:
+                    self._save()
+                except StorageError:
+                    self.users[name] = previous  # undo: memory matches the file again
+                    raise
                 return name
         return None
 

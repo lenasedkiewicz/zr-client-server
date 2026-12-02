@@ -276,6 +276,7 @@ Most values live in `config.py`, under the names given here.
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't | `users.py`, `server.py` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
@@ -302,6 +303,10 @@ Most values live in `config.py`, under the names given here.
   with `icacls users.json`.
 - **`server.key` is an unencrypted file.** Anyone who can read it can pose as the server.
   Keep it as private as `users.json`: it's git-ignored, but its permissions are up to you.
+- **A failing disk tells taken names from free ones.** While `users.json` can't be saved,
+  `register` with a taken name still gets the usual reply (nothing needs saving), and a free
+  one gets "could not save". Saying "the account is ready" when it wasn't saved would be
+  wrong, so the leak lasts as long as the fault, which the server log shows.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
   in or ran `stop`.
 
