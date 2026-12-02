@@ -125,7 +125,9 @@ class Server:
             "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
             "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
             "users": (
-                self.cmd_users, "Lists every account with its role (admin only)", ACCESS_ADMIN,
+                self.cmd_users,
+                f"Lists accounts with their role (the first {MAX_LISTED_USERS}, and the total)",
+                ACCESS_ADMIN,
             ),
         }
 

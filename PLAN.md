@@ -33,7 +33,7 @@ zr-client-server/
 ├── protocol.py    # send_message / receive_message helpers (shared by both sides)
 ├── users.py       # UserStore: accounts with salted PBKDF2 hashes in users.json (steps 8–9, 11)
 ├── throttle.py    # LoginThrottle: temporary lockout after failed logins (step 12)
-├── admin_setup.py # ensure_admin: create the first admin on first start (step 13)
+├── admin_setup.py # ensure_admin: first admin on first start (step 13), protected (step 19)
 ├── .github/workflows/tests.yml  # CI: tests on Linux + Windows (step 17)
 ├── tests/
 │   ├── certs/           # test-only TLS certificates (step 10)
@@ -531,7 +531,10 @@ One fix per commit, test first.
   `SAVE_FAILED_HINT` and exit (1 and 2). The server refuses to start rather than fail at
   its first `register`. `ensure_admin`'s docstring now says what it writes and raises.
   Commit: `fix: explain a users file that can't be saved at start-up`.
-- **Next:** the docs drift; `has_admin` on a record that isn't an object.
+- **Docs drift:** concept 005 still said any logged-in user may `stop`; the `users` help
+  text promised "every" account; the project trees didn't mention the superadmin.
+  Commit: `docs: fix drift found by the batch 1 pre-review`.
+- **Next:** `has_admin` on a record that isn't an object.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

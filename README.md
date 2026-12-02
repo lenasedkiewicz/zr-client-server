@@ -323,7 +323,7 @@ zr-client-server/
 ├── protocol.py    # send/receive JSON message helpers
 ├── users.py       # user accounts with salted password hashes
 ├── throttle.py    # temporary lockout after failed logins
-├── admin_setup.py # creates the first admin account on first start
+├── admin_setup.py # creates the first admin (the protected superadmin) on first start
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
 ├── tests/
 │   ├── certs/         # test-only certificates (never use them elsewhere)

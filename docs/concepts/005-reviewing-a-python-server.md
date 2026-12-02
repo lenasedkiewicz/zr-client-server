@@ -112,8 +112,9 @@ question to check:
 - **Area 3:** `users.py:65`. `register` answers "User already exists: <name>", while
   `login` takes care to hide which usernames exist (`server.py:111`, `users.py:84`). The
   two endpoints disagree (*fixed in step 18: `register` now gives one reply for both, and
-  README "Security assumptions" records the leak that remains*). Also `cmd_stop` (`server.py:121`): any logged-in user may stop
-  the server (already planned as task 9.2 and step 13).
+  README "Security assumptions" records the leak that remains*). Also `cmd_stop`
+  (`server.py:121`): any logged-in user may stop the server (already planned as task 9.2
+  and step 13; *fixed in step 19, task 1.1: `stop` is admin-only*).
 - **Area 6:** `users.py:35`. `_load` handles a missing file but not an invalid one, and
   `verify_password` (`users.py:88`) reads `record["hash"]`, `["salt"]` and `["iterations"]`
   from that file. A damaged file is a traceback at start-up or a `KeyError` during login.
