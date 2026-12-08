@@ -65,10 +65,7 @@ def report_marked_superadmin(store, marked):
     """
     if marked is None:
         return
-    admins = [
-        name for name, record in store.users.items()
-        if isinstance(record, dict) and record.get("role") == ROLE_ADMIN
-    ]
+    admins = [name for name, record in store.users.items() if record.get("role") == ROLE_ADMIN]
     if len(admins) > 1:
         print(f"Warning: {len(admins)} admins and none protected. Marked '{marked}', the first "
               "in users.json, as the protected admin (superadmin).")

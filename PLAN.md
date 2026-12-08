@@ -563,6 +563,9 @@ One fix per commit, test first.
 - **Docs drift** (second pre-review): the launcher told everyone to type `stop`, and checks 5
   and 7 below didn't know which commands are admin-only.
   Commit: `docs: fix drift found by the second pre-review`.
+- **Dead record checks** (second pre-review): `_load` guarantees that every record is an
+  object, so the later `isinstance(record, dict)` checks and the test for one are gone.
+  Commit: `refactor: drop record checks that loading already guarantees`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

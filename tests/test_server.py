@@ -326,13 +326,6 @@ class HandleRequestTest(unittest.TestCase):
         self.assertEqual(data["total"], 3)
         self.assertEqual([entry["username"] for entry in data["users"]], ["root", "alice"])
 
-    def test_users_skips_a_record_that_is_not_an_object(self):
-        # A hand-edited users.json: the bad record is left out, not a crash.
-        self.add_user("root", ROLE_ADMIN)
-        self.server.users.users["broken"] = "not a record"
-        data = self.handle({"command": "users"}, user="root")["data"]
-        self.assertEqual([entry["username"] for entry in data["users"]], ["root"])
-
     def test_a_full_users_reply_fits_in_one_message(self):
         # Guard for MAX_LISTED_USERS: the longest possible reply must stay under the client's
         # MAX_MESSAGE_SIZE, or listing users would end the admin's own session.

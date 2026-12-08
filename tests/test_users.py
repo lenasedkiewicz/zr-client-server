@@ -140,7 +140,8 @@ class FailedSaveTest(unittest.TestCase):
 
     def test_failed_clean_up_does_not_hide_the_first_error(self):
         full = OSError(errno.ENOSPC, "No space left on device")
-        with mock.patch("users.json.dump", side_effect=full),                 mock.patch("users.os.remove", side_effect=PermissionError) as remove:
+        with mock.patch("users.json.dump", side_effect=full), \
+                mock.patch("users.os.remove", side_effect=PermissionError) as remove:
             with self.assertRaises(StorageError) as caught:
                 self.store.create_user("alice", "secret123")
         remove.assert_called_once_with(self.tmp_path)
@@ -148,7 +149,8 @@ class FailedSaveTest(unittest.TestCase):
 
     def test_temporary_file_that_cant_be_opened_is_not_deleted(self):
         # The save didn't create it, so it isn't the save's to delete.
-        with mock.patch("users.os.open", side_effect=PermissionError),                 mock.patch("users.os.remove") as remove:
+        with mock.patch("users.os.open", side_effect=PermissionError), \
+                mock.patch("users.os.remove") as remove:
             with self.assertRaises(StorageError):
                 self.store.create_user("alice", "secret123")
         remove.assert_not_called()
