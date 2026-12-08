@@ -1310,6 +1310,19 @@ PowerShell: `Get-Content tests/test_server.py | Select-Object -First 80`
 
 *First used in 003*
 
+### nl: number lines
+
+`nl -ba <file>`. Prints a file with line numbers, for writing `file:line` references.
+
+- `-ba`: number **a**ll lines. Without it, `nl` skips blank lines, so its numbers don't
+  match the editor's.
+
+Example: `nl -ba users.py | sed -n 60,122p` (lines 60–122, numbered).
+
+PowerShell: `$i = 0; Get-Content users.py | ForEach-Object { $i++; "$i  $_" }`
+
+*First used in 044*
+
 ### awk: print lines between two patterns
 
 `awk '/<start>/{p=1} p{print NR": "$0} /<end>/{p=0}' <file>`. Prints every line from one

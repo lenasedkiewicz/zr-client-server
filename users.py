@@ -14,6 +14,7 @@ import secrets
 
 from config import (
     ENCODING,
+    MAX_PBKDF2_ITERATIONS,
     MIN_PASSWORD_LENGTH,
     PBKDF2_ITERATIONS,
     ROLE_ADMIN,
@@ -72,30 +73,37 @@ class UserStore:
             return {}
         except OSError as error:  # a folder in its place, no read permission
             raise UsersFileError(f"{self.path} can't be read: {error}") from error
-        except ValueError as error:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
-            raise UsersFileError(f"{self.path} is not valid UTF-8 JSON: {error}") from error
+        except (ValueError, RecursionError) as error:
+            # JSONDecodeError and UnicodeDecodeError are ValueErrors. JSON nested too deeply
+            # is a RecursionError, i.e. a RuntimeError: run.py's "no terminal" clause would take it.
+            raise UsersFileError(f"{self.path} can't be parsed as UTF-8 JSON: {error}") from error
         if not isinstance(users, dict):
             raise UsersFileError(f"{self.path} must hold a JSON object of accounts")
         for username, record in users.items():
             if not self._is_valid_record(record):
                 raise UsersFileError(
                     f"{self.path}: account '{username}' is not a valid record "
-                    '(needs a hex "salt" and "hash" and a positive whole "iterations")'
+                    '(needs a hex "salt" and "hash", a whole "iterations" from 1 to '
+                    f"{MAX_PBKDF2_ITERATIONS}, and no nested lists or objects)"
                 )
         return users
 
     @staticmethod
     def _is_valid_record(record):
-        """Return True if ``record`` has what ``verify_password`` reads.
+        """Return True if ``record`` is flat and has what ``verify_password`` can use.
 
-        ``role`` and ``protected`` aren't checked: an odd value grants nothing, and admins
-        see it as stored in ``users``.
+        ``role`` and ``protected`` may hold any single value: an odd one grants nothing, and
+        admins see it as stored in ``users``.
         """
         if not isinstance(record, dict):
             return False
+        # Flat, as create_user writes it: JSON can be shallow enough to load but too deep for
+        # _save, whose indented json.dump recurses in Python, with a lower limit.
+        if any(isinstance(value, (dict, list)) for value in record.values()):
+            return False
         iterations = record.get("iterations")
         # bool is a subclass of int, so true would pass as 1 without the explicit check.
-        if type(iterations) is not int or iterations < 1:
+        if type(iterations) is not int or not 1 <= iterations <= MAX_PBKDF2_ITERATIONS:
             return False
         for field in ("salt", "hash"):
             value = record.get(field)

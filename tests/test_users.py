@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from config import ROLE_ADMIN
+from config import MAX_PBKDF2_ITERATIONS, ROLE_ADMIN
 from users import UserStore, UsersFileError
 
 
@@ -53,6 +53,21 @@ class LoadUsersFileTest(unittest.TestCase):
             "iterations as text": {"bob": {**record, "iterations": "1000"}},
             "iterations true": {"bob": {**record, "iterations": True}},
             "iterations zero": {"bob": {**record, "iterations": 0}},
+            "iterations over the limit": {
+                "bob": {**record, "iterations": MAX_PBKDF2_ITERATIONS + 1},
+            },
+            # Too big for the C code behind pbkdf2_hmac: an OverflowError at login.
+            "iterations that overflow": {"bob": {**record, "iterations": 2**31}},
+            # Valid JSON, but json.load runs out of stack: a RecursionError, not a ValueError.
+            "nesting too deep to parse": b"[" * 100_000 + b"]" * 100_000,
+            # Python 3.13 loads 1500 levels, then can't save them: json.dump with an indent
+            # recurses in Python, where the limit is lower. Flat records rule out any depth.
+            "a record with a deep field": (
+                json.dumps({"bob": {**record, "x": "DEEP"}})
+                .replace('"DEEP"', "[" * 1_500 + "]" * 1_500).encode("utf-8")
+            ),
+            "a record with a list": {"bob": {**record, "role": ["admin"]}},
+            "a record with an object": {"bob": {**record, "extra": {}}},
         }
         for name, data in cases.items():
             with self.subTest(name):
@@ -62,6 +77,11 @@ class LoadUsersFileTest(unittest.TestCase):
                 self.assertIn("users.json", str(caught.exception))
                 if name.startswith("a record") or name.startswith(("a salt", "a hash", "iter")):
                     self.assertIn("'bob'", str(caught.exception))  # names the bad account
+
+    def test_iterations_at_the_limit_load(self):
+        # The limit itself is allowed. Only loaded: a login at the limit takes seconds.
+        self.write({"root": {**self.valid_record(), "iterations": MAX_PBKDF2_ITERATIONS}})
+        self.assertEqual(UserStore(self.path).users["root"]["iterations"], MAX_PBKDF2_ITERATIONS)
 
     def test_unreadable_file_is_refused_with_a_message(self):
         os.mkdir(self.path)  # a folder where the file should be: open() fails with an OSError

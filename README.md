@@ -123,9 +123,10 @@ A server started without a terminal (e.g. in the background) refuses to start un
 admin exists. If creating or marking the admin can't save `users.json` (a read-only file or
 folder, a full disk), the server prints the file and the error, says to check that it may
 write there, and exits with code 1 before it listens. A `users.json` it can't use (not
-readable, not JSON, or an account without its salt, hash and iteration count) is refused
-the same way, naming the first bad account. Fix or restore the file, or move it away to
-start again with no accounts.
+readable, not JSON, or with an account record that isn't valid) is refused the same way,
+naming the file and the first bad account. A valid record has no nested lists or objects, a
+hex salt and hash, and 1 to 6,000,000 iterations (`MAX_PBKDF2_ITERATIONS` in `config.py`).
+Fix or restore the file, or move it away to start again with no accounts.
 
 A new connection is logged out. Create an account once, then log in:
 

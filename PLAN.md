@@ -543,6 +543,13 @@ One fix per commit, test first.
   before binding, so an unreadable file is no longer reported as a port problem; both entry
   points print the error and `BROKEN_FILE_HINT` and exit (1 and 2).
   Commit: `fix: refuse to start with a broken users file`.
+- **The users file check had two gaps** (second pre-review, 2026-12-08). An `iterations` too
+  large for PBKDF2 loaded, then stopped the server at that account's login; deeply nested
+  JSON raised `RecursionError`, at load or (about 1,500 levels) only at the next save.
+  `_load` now refuses all of these with `UsersFileError`: `iterations` may be at most
+  `MAX_PBKDF2_ITERATIONS` (6,000,000, so a login still ends within the client's
+  `REPLY_TIMEOUT`), and a record may not hold lists or objects.
+  Commit: `fix: refuse a users file with huge iterations or deep nesting`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
