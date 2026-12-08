@@ -64,7 +64,8 @@ class LoadUsersFileTest(unittest.TestCase):
             "nesting too deep to parse": b"[" * 100_000 + b"]" * 100_000,
             # Python 3.13 loads 1500 levels, then can't save them: json.dump with an indent
             # recurses in Python, where the limit is lower. Flat records rule out any depth.
-            "a record with a deep field": (
+            # Python 3.10 can't even load them, so the error names the account only on some.
+            "nesting too deep to save": (
                 json.dumps({"bob": {**record, "x": "DEEP"}})
                 .replace('"DEEP"', "[" * 1_500 + "]" * 1_500).encode("utf-8")
             ),
