@@ -1063,6 +1063,22 @@ server found with [netstat](#netstat--ano-which-process-uses-a-port).
 
 *First used in 016; `/FI` added in 029*
 
+### Get-CimInstance: find a process by its command line
+
+`Get-CimInstance Win32_Process -Filter "Name like 'python%'"` (PowerShell). Lists running
+processes with their full command line, which `tasklist` doesn't show. Useful when several
+`python.exe` are running and you need to know which one is yours before stopping it.
+
+- `-Filter`: a condition, in which `%` matches anything.
+- `| Where-Object { $_.CommandLine -like '*server.py*' }`: keep only the matching ones.
+- `| Select-Object ProcessId, CommandLine`: show only these two fields.
+
+Example (048): the filters above with `'*promote_live.py*'`. No output means it isn't running.
+
+Linux and macOS: `pgrep -af promote_live.py`.
+
+*First used in 048*
+
 ### taskkill: stop a Windows process
 
 `taskkill /PID <n> [/F]`. Stops the process with that ID. ⚠️ `/F` forces it, like

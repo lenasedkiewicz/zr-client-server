@@ -42,7 +42,7 @@ zr-client-server/
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
-│   └── test_users.py    # loading and saving users.json when something goes wrong (step 20)
+│   └── test_users.py    # the users.json store: broken files, failed saves, promote (steps 19-20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -139,6 +139,9 @@ zr-client-server/
   every failure above, and `EXIT_INTERRUPTED` (130) for Ctrl+C while connecting or waiting.
   `main()` returns the code and `__main__` calls `sys.exit(main())`, so tests check the code
   without catching `SystemExit`. This is what lets `run.py` pass on a real code (part 2).
+- *(step 19, task 2.1)* `build_request` turns `<command> <username>` into a command and its
+  `args` for the commands in `USERNAME_COMMANDS`. A wrong number of words prints a usage line
+  and sends nothing. Any other line is still sent as it is.
 
 ## Step 6 — tests (`tests/test_server.py`, stdlib `unittest`)
 - Start server in a background thread on a free port; connect a raw socket;
@@ -586,6 +589,9 @@ One fix per commit, test first.
    *(step 19)* `stop` as `alice` → "Admin only", and the session goes on (`info` works).
    `users` as `alice` → "Admin only"; as the admin → every account with its role, the
    admin `"protected": true`, and no `hash` or `salt`.
+   `promote alice` as `alice` → "Admin only"; `promote` alone as the admin → a usage line;
+   `promote nobody` → "No such user"; `promote alice` → "alice is now an admin", and `alice`
+   can run `users`.
    `logout` → back to `> `.
 8. *(step 10)* Without `server.crt`/`server.key` the server refuses to start and prints the
    `openssl` command. With them, client and server work as before; a capture (Wireshark on

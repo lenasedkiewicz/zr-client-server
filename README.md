@@ -153,6 +153,7 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
 | `stop`   | admin | Stops both the server and the client |
+| `promote <username>` | admin | Makes a user an admin |
 | `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
 
 Access levels: **public** works without logging in, **user** needs any account, and
@@ -236,9 +237,9 @@ saved: each user gets a random salt and the file keeps a PBKDF2-HMAC-SHA256 hash
 (mode `0o600`). Usernames are 3–32 letters, digits or `_`; passwords need at least
 8 characters, of any kind that UTF-8 can encode. (An emoji works in the client, but not at
 the admin prompt on Windows, which splits it in two and refuses it.) Each account has a
-role, `user` (everyone who registers) or `admin` (created on first start), and the first
-admin is also `"protected": true` (see "First use"). Only an admin may run admin commands
-such as `stop` (see "Commands").
+role, `user` (everyone who registers) or `admin` (created on first start, or made from a user
+with `promote`), and the first admin is also `"protected": true` (see "First use"). Only an
+admin may run admin commands such as `stop` (see "Commands").
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username
@@ -280,7 +281,7 @@ Most values live in `config.py`, under the names given here.
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
-| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`), and the list never includes hashes or salts | `server.py`, `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
@@ -315,8 +316,10 @@ Most values live in `config.py`, under the names given here.
   `register` with a taken name still gets the usual reply (nothing needs saving), and a free
   one gets "could not save". Saying "the account is ready" when it wasn't saved would be
   wrong, so the leak lasts as long as the fault, which the server log shows.
+- **Any admin can make more admins**, and no command takes the role away yet. To undo a
+  `promote`, stop the server and change the role in `users.json` back to `user`.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
-  in or ran `stop`.
+  in, or ran `stop` or `promote`.
 
 ## Project structure
 
@@ -338,7 +341,7 @@ zr-client-server/
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
-│   └── test_users.py  # loading and saving users.json when something goes wrong
+│   └── test_users.py  # the users.json store: broken files, failed saves, promote
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

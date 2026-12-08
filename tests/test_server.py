@@ -264,7 +264,7 @@ class HandleRequestTest(unittest.TestCase):
         self.add_user("alice")
         self.server.running = True
         self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
-        self.server.users.users["alice"]["role"] = ROLE_ADMIN  # what "promote" (task 2.1) will do
+        self.server.users.promote("alice")
         self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "ok")
         self.server.users.users["alice"]["role"] = ROLE_USER
         self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
@@ -337,12 +337,62 @@ class HandleRequestTest(unittest.TestCase):
         self.assertEqual(len(response["data"]["users"]), server_module.MAX_LISTED_USERS)
         self.assertLess(len(json.dumps(response).encode(ENCODING)), MAX_MESSAGE_SIZE)
 
+    def promote(self, username, by="root"):
+        return self.handle({"command": "promote", "args": {"username": username}}, user=by)
+
+    def test_admin_promotes_a_user(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.assertEqual(self.handle({"command": "users"}, user="bob")["message"], "Admin only")
+        self.assertEqual(self.promote("bob"), {
+            "status": "ok", "command": "promote", "data": {"message": "bob is now an admin"},
+        })
+        # The very next request: no new login, no restart.
+        self.assertEqual(self.handle({"command": "users"}, user="bob")["status"], "ok")
+
+    def test_promote_is_admin_only(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        refused = self.promote("bob", by="bob")  # yourself: the obvious attack
+        self.assertEqual(refused, {"status": "error", "command": "promote", "message": "Admin only"})
+        self.assertIn("Login required", self.promote("bob", by=None)["message"])
+        self.assertEqual(self.server.users.role_of("bob"), ROLE_USER)
+
+    def test_promote_refuses_a_bad_target(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        before = json.dumps(self.server.users.users)
+        for target, message in (
+            ("nobody", "No such user"),
+            ("BOB", "No such user"),  # usernames are case-sensitive
+            (None, "No such user"),
+            (["bob"], "No such user"),  # not hashable: a dict lookup would raise TypeError
+            ({"bob": 1}, "No such user"),
+            ("root", "root is already an admin"),
+        ):
+            with self.subTest(target=target):
+                self.assertEqual(self.promote(target), {
+                    "status": "error", "command": "promote", "message": message,
+                })
+        no_args = self.handle({"command": "promote"}, user="root")
+        self.assertEqual(no_args["message"], "No such user")
+        self.assertEqual(json.dumps(self.server.users.users), before)
+
+    def test_failed_save_leaves_the_user_unpromoted(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.break_saves()
+        with self.assertLogs("server", level="WARNING"):
+            response = self.promote("bob")
+        self.assertIn("could not save", response["message"])
+        self.assertEqual(self.handle({"command": "users"}, user="bob")["message"], "Admin only")
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("root", ROLE_ADMIN)
         everyone = {"register", "login", "help"}
         users = everyone | {"logout", "uptime", "info"}
-        admins = users | {"stop", "users"}
+        admins = users | {"stop", "users", "promote"}
         for user, expected in ((None, everyone), ("alice", users), ("root", admins)):
             with self.subTest(user=user):
                 self.assertEqual(set(self.handle({"command": "help"}, user=user)["data"]), expected)
@@ -732,7 +782,7 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop", "users"},
+            {"register", "login", "logout", "uptime", "info", "help", "stop", "users", "promote"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -993,6 +1043,18 @@ class ServerTest(unittest.TestCase):
         data = self.request("users")["data"]
         self.assertEqual(data["total"], 2)
         self.assertEqual({entry["username"] for entry in data["users"]}, {"alice", "root"})
+
+    def test_promote_over_the_network(self):
+        self.register("bob")
+        self.login_as_admin()
+        send_message(self.sock, {"command": "promote", "args": {"username": "nobody"}})
+        self.assertEqual(receive_message(self.sock_file)["message"], "No such user")
+        send_message(self.sock, {"command": "promote", "args": {"username": "bob"}})
+        self.assertEqual(receive_message(self.sock_file)["status"], "ok")  # same session
+        self.disconnect()
+        self.connect()
+        self.login("bob")
+        self.assertEqual(self.request("users")["status"], "ok")
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

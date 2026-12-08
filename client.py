@@ -20,28 +20,30 @@ from config import (
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 
 
+# Commands typed as "<command> <username>". Any other line is sent as it is.
+USERNAME_COMMANDS = ("register", "login", "promote")
+
+
 def build_request(line):
     """Turn a typed line into a request dict, or return None if it is incomplete.
 
-    Commands that need a password ask for it with ``getpass``, so it is not echoed.
+    Commands that need a password ask for it with ``getpass``, so it is not echoed. The
+    checks here only save a round trip: the server makes them all again.
     """
     name, *params = line.split()
-    if name.lower() == "register":
-        if len(params) != 1:
-            print("Usage: register <username>")
-            return None
-        password = getpass.getpass("Password: ")
-        if getpass.getpass("Repeat password: ") != password:
-            print("Passwords do not match")
-            return None
-        return {"command": "register", "args": {"username": params[0], "password": password}}
-    if name.lower() == "login":
-        if len(params) != 1:
-            print("Usage: login <username>")
-            return None
-        password = getpass.getpass("Password: ")
-        return {"command": "login", "args": {"username": params[0], "password": password}}
-    return {"command": line}
+    name = name.lower()
+    if name not in USERNAME_COMMANDS:
+        return {"command": line}
+    if len(params) != 1:
+        print(f"Usage: {name} <username>")
+        return None
+    args = {"username": params[0]}
+    if name in ("register", "login"):
+        args["password"] = getpass.getpass("Password: ")
+    if name == "register" and getpass.getpass("Repeat password: ") != args["password"]:
+        print("Passwords do not match")
+        return None
+    return {"command": name, "args": args}
 
 
 def make_client_context(cafile=TLS_CERT_FILE):

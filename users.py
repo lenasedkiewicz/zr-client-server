@@ -145,6 +145,20 @@ class UserStore:
         except OSError as error:
             raise StorageError(f"Could not save {self.path}: {error}") from error
 
+    def _replace_record(self, username, record):
+        """Swap in a new record for an existing account and save; undo it if that fails.
+
+        ``record`` must be a new dict, not the stored one changed in place, so the old one is
+        still there to put back.
+        """
+        previous = self.users[username]
+        self.users[username] = record
+        try:
+            self._save()
+        except StorageError:
+            self.users[username] = previous  # memory matches the file again
+            raise
+
     @staticmethod
     def _is_encodable(password):
         """Return True if ``_hash`` can encode ``password``.
@@ -233,15 +247,28 @@ class UserStore:
             return None
         for name, record in self.users.items():
             if record.get("role") == ROLE_ADMIN:
-                previous = dict(record)
-                record["protected"] = True
-                try:
-                    self._save()
-                except StorageError:
-                    self.users[name] = previous  # undo: memory matches the file again
-                    raise
+                self._replace_record(name, {**record, "protected": True})
                 return name
         return None
+
+    def promote(self, username):
+        """Make the regular user ``username`` an admin.
+
+        Raises ``ValueError`` with a user-facing message if there is no such account or its
+        role isn't ``user``, and ``StorageError`` if the file can't be written; the record is
+        then left as it was. The caller checks who may promote.
+        """
+        record = self.users.get(username) if isinstance(username, str) else None
+        if record is None:
+            raise ValueError("No such user")
+        role = record.get("role", ROLE_USER)
+        if role == ROLE_ADMIN:
+            raise ValueError(f"{username} is already an admin")
+        if role != ROLE_USER:  # a hand-edited file: deny by default
+            raise ValueError(f"{username} has an unknown role: only a regular user can be promoted")
+        # A stray "protected" does nothing on a user, but would make this admin a superadmin.
+        kept = {field: value for field, value in record.items() if field != "protected"}
+        self._replace_record(username, {**kept, "role": ROLE_ADMIN})
 
     def list_accounts(self):
         """Return ``{"username", "role", "protected"}`` for each account, in file order.

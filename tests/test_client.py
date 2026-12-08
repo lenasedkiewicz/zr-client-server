@@ -47,6 +47,62 @@ class CheckResponseTest(unittest.TestCase):
                     client.check_response(response)
 
 
+class BuildRequestTest(unittest.TestCase):
+    """What a typed line becomes: a request for the server, or a usage line and ``None``."""
+
+    def setUp(self):
+        patcher = mock.patch("client.getpass.getpass", return_value="secret123")
+        self.addCleanup(patcher.stop)
+        self.getpass = patcher.start()
+
+    def build(self, line):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            request = client.build_request(line)
+        return request, output.getvalue()
+
+    def test_promote_sends_the_username_as_an_argument(self):
+        for line in ("promote bob", "  PROMOTE   bob "):
+            with self.subTest(line=line):
+                request, output = self.build(line)
+                self.assertEqual(request, {"command": "promote", "args": {"username": "bob"}})
+                self.assertEqual(output, "")
+        self.getpass.assert_not_called()  # only register and login need a password
+
+    def test_username_keeps_its_case(self):
+        request, _ = self.build("promote Bob")
+        self.assertEqual(request["args"], {"username": "Bob"})
+
+    def test_register_and_login_send_the_password_too(self):
+        for command in ("register", "login"):
+            with self.subTest(command):
+                request, _ = self.build(f"{command} bob")
+                self.assertEqual(request, {
+                    "command": command, "args": {"username": "bob", "password": "secret123"},
+                })
+
+    def test_wrong_number_of_arguments_sends_nothing(self):
+        for command in ("register", "login", "promote"):
+            for line in (command, f"{command} bob carol"):
+                with self.subTest(line=line):
+                    request, output = self.build(line)
+                    self.assertIsNone(request)
+                    self.assertEqual(output.strip(), f"Usage: {command} <username>")
+        self.getpass.assert_not_called()
+
+    def test_register_with_two_different_passwords_sends_nothing(self):
+        self.getpass.side_effect = ["secret123", "other1234"]
+        request, output = self.build("register bob")
+        self.assertIsNone(request)
+        self.assertIn("do not match", output)
+
+    def test_other_lines_are_sent_as_the_command(self):
+        # The server answers "Unknown command", which is all the client could say itself.
+        for line in ("info", "info now"):
+            with self.subTest(line=line):
+                self.assertEqual(self.build(line), ({"command": line}, ""))
+
+
 class ClientMainTest(unittest.TestCase):
     """Run ``client.main()`` against mocks; a traceback would fail the test with the error."""
 

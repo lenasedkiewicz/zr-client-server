@@ -129,6 +129,7 @@ class Server:
                 f"Lists accounts with their role (the first {MAX_LISTED_USERS}, and the total)",
                 ACCESS_ADMIN,
             ),
+            "promote": (self.cmd_promote, "Makes a user an admin: promote <username>", ACCESS_ADMIN),
         }
 
     def may_run(self, level, session):
@@ -201,6 +202,11 @@ class Server:
         accounts = self.users.list_accounts()
         # Capped so the reply always fits in one message (MAX_LISTED_USERS in config.py).
         return {"total": len(accounts), "users": accounts[:MAX_LISTED_USERS]}
+
+    def cmd_promote(self, args, session):
+        username = args.get("username")
+        self.users.promote(username)
+        return {"message": f"{username} is now an admin"}
 
     def cmd_stop(self, args, session):
         self.running = False
