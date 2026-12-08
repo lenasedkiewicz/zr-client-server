@@ -560,6 +560,9 @@ One fix per commit, test first.
   reply, and a login skipped the lockout counter. `create_user` now refuses such a password,
   and `verify_password` treats it as wrong.
   Commit: `fix: reject a password that can't be encoded with a clear message`.
+- **Docs drift** (second pre-review): the launcher told everyone to type `stop`, and checks 5
+  and 7 below didn't know which commands are admin-only.
+  Commit: `docs: fix drift found by the second pre-review`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
@@ -568,7 +571,7 @@ One fix per commit, test first.
 4. `python -m unittest discover tests` → all pass. *(step 17)* The GitHub Actions run for
    the branch is green on all four jobs.
 5. `python run.py` → a server window opens and the client prompt appears in the current
-   terminal; `stop` closes both. Run `python run.py` again while a server is already
+   terminal; `stop` as the admin closes both. Run `python run.py` again while a server is already
    running → it reuses that server instead of starting a second one.
 6. In the client: `register alice` → password prompts do not echo what you type; a
    mismatch is rejected locally; `register alice` again → the same reply as the first time
@@ -576,7 +579,7 @@ One fix per commit, test first.
    `users.json` contains a salt and hash, not the password.
 7. Logged out: `help` lists only `help`, `register`, `login`; `uptime` → "Login required".
    `login alice` with a wrong password → "Invalid username or password"; with the right
-   one → prompt becomes `alice> ` and `help` lists every command except `stop`.
+   one → prompt becomes `alice> ` and `help` leaves out the admin commands.
    *(step 19)* `stop` as `alice` → "Admin only", and the session goes on (`info` works).
    `users` as `alice` → "Admin only"; as the admin → every account with its role, the
    admin `"protected": true`, and no `hash` or `salt`.

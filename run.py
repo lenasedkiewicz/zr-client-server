@@ -309,8 +309,8 @@ def launch():
             stop_background_server(background_server)
 
     if background_server is None and not wait_for_server_exit():
-        print("Server is still running - type 'stop' in a client or press Ctrl+C "
-              "in the server window to stop it")
+        print("Server is still running - to stop it, log in as an admin and type 'stop', "
+              "or press Ctrl+C in the server window")
     return exit_code
 
 
