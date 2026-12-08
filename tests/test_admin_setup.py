@@ -67,6 +67,21 @@ class EnsureAdminTest(StoreTestCase):
         created = self.run_setup(["x", "root"], ["secret123"] * 4)
         self.assertEqual(created, "root")
 
+    def test_asks_again_after_an_unencodable_password(self):
+        # What getpass returns on Windows for an emoji: two halves that UTF-8 can't encode.
+        emoji = "secret12" + chr(0xD83D) + chr(0xDE00)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            created = ensure_admin(
+                self.store,
+                ask_username=answers("root", "root"),
+                ask_password=answers(emoji, emoji, "secret123", "secret123"),
+                interactive=True,
+            )
+        self.assertEqual(created, "root")
+        self.assertIn("Password contains a character that can't be used", output.getvalue())
+        self.assertNotIn("codec", output.getvalue())
+
     def test_existing_user_name_is_not_promoted(self):
         self.store.create_user("alice", "secret123")
         created = self.run_setup(["alice", "root"], ["secret123"] * 4)

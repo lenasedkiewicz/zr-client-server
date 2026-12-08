@@ -198,6 +198,42 @@ class HandleRequestTest(unittest.TestCase):
             "status": "error", "command": "login", "message": "Invalid username or password",
         })
 
+    # Half of a UTF-16 pair: a valid Python string and valid JSON, but UTF-8 can't encode it.
+    LONE_SURROGATE = "secret12\ud800"
+
+    def test_register_with_an_unencodable_password(self):
+        # UnicodeEncodeError is a ValueError, so without a check its text becomes the reply.
+        self.register("alice", "secret123")
+        for username in ("alice", "bob"):  # taken and free: the same reply
+            with self.subTest(username):
+                self.assertEqual(self.register(username, self.LONE_SURROGATE), {
+                    "status": "error", "command": "register",
+                    "message": "Password contains a character that can't be used",
+                })
+        self.assertNotIn("bob", self.server.users.users)
+
+    def test_login_with_an_unencodable_password_is_a_failed_login(self):
+        self.add_user("alice")
+        for username in ("alice", "nobody"):
+            with self.subTest(username):
+                args = {"username": username, "password": self.LONE_SURROGATE}
+                with mock.patch.object(UserStore, "_hash", wraps=UserStore._hash) as hashed:
+                    response = self.handle({"command": "login", "args": args}, user=None)
+                self.assertEqual(response, {
+                    "status": "error", "command": "login",
+                    "message": "Invalid username or password",
+                })
+                hashed.assert_called_once()  # equal work, so the time doesn't tell them apart
+                self.assertEqual(self.server.login_throttle.failures[username], 1)
+
+    def test_password_outside_ascii_works(self):
+        # The check refuses only what UTF-8 can't encode: Polish letters and emoji are fine.
+        password = "zażółć \U0001f600"
+        self.assertEqual(self.register("alice", password)["status"], "ok")
+        args = {"username": "alice", "password": password}
+        response = self.handle({"command": "login", "args": args}, user=None)
+        self.assertEqual(response["status"], "ok")
+
     def add_user(self, username, role=ROLE_USER):
         self.server.users.create_user(username, "secret123", role=role)
 

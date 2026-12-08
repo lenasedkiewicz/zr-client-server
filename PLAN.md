@@ -555,6 +555,11 @@ One fix per commit, test first.
   failure, Ctrl+C included, and `.gitignore` covers `users.json*`: a killed process can't
   clean up, and an operator's `users.json.bak` holds the same hashes.
   Commit: `fix: don't leave password hashes behind after a failed save`.
+- **An unusable password got an internal error** (second pre-review, 2026-12-08). A lone
+  surrogate made `encode` raise `UnicodeEncodeError`, a `ValueError`, so its text became the
+  reply, and a login skipped the lockout counter. `create_user` now refuses such a password,
+  and `verify_password` treats it as wrong.
+  Commit: `fix: reject a password that can't be encoded with a clear message`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

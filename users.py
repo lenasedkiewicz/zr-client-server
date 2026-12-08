@@ -146,6 +146,19 @@ class UserStore:
             raise StorageError(f"Could not save {self.path}: {error}") from error
 
     @staticmethod
+    def _is_encodable(password):
+        """Return True if ``_hash`` can encode ``password``.
+
+        A Python string may hold half of a UTF-16 pair (a lone surrogate): JSON can carry one,
+        and ``getpass`` on Windows returns an emoji as two. UTF-8 can't encode them.
+        """
+        try:
+            password.encode(ENCODING)
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    @staticmethod
     def _hash(password, salt, iterations):
         return hashlib.pbkdf2_hmac("sha256", password.encode(ENCODING), salt, iterations)
 
@@ -160,6 +173,10 @@ class UserStore:
             raise ValueError("Username must be 3-32 characters: letters, digits or _")
         if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
             raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+        # Checked here because UnicodeEncodeError is a ValueError too: callers would show its
+        # internal text to the user as if we had written it.
+        if not self._is_encodable(password):
+            raise ValueError("Password contains a character that can't be used")
         # Hash before the existence check, so a taken name costs the same PBKDF2 work as a
         # free one and the response time doesn't reveal which usernames exist.
         salt = secrets.token_bytes(SALT_BYTES)
@@ -246,10 +263,11 @@ class UserStore:
     def verify_password(self, username, password):
         """Return True if ``username`` exists and ``password`` matches its stored hash."""
         record = self.users.get(username) if isinstance(username, str) else None
-        if record is None or not isinstance(password, str):
+        usable = isinstance(password, str) and self._is_encodable(password)
+        if record is None or not usable:
             # Hash anyway, so an unknown username takes as long as a wrong password
             # and response times don't reveal which usernames exist.
-            self._hash(str(password), bytes(SALT_BYTES), self.iterations)
+            self._hash(password if usable else "", bytes(SALT_BYTES), self.iterations)
             return False
         expected = bytes.fromhex(record["hash"])
         actual = self._hash(password, bytes.fromhex(record["salt"]), record["iterations"])

@@ -539,6 +539,18 @@ already-merged one)
 first used in 021; start point added with the pre-review skill; `-- <path>` added in 026;
 remote start point and its tracking added in task 9.1*
 
+### git restore: discard changes to a file
+
+`git restore <path>`. ⚠️ Replaces the file with its staged version, or the last committed one
+if nothing is staged. Uncommitted changes to it are lost for good, so run `git status` and
+`git diff <path>` first. Safe when the changes are known to be unwanted.
+
+Example (046): `git restore tests/test_server.py`, after a script had emptied the file.
+
+PowerShell: the same command.
+
+*First used in 046*
+
 ### git merge: join another branch into the current one
 
 `git merge [--no-edit] <branch>`. Brings the other branch's commits into the current branch
@@ -1157,11 +1169,14 @@ PowerShell: `$env:TEMP`.
 `wc -l <files>`. Prints the number of lines in each file and a total. Used to see how long
 a file is before reading it.
 
+- `-c`: count bytes instead of lines. `0` means the file is empty. PowerShell:
+  `(Get-Item client.py).Length`.
+
 Example: `wc -l client.py tests/test_server.py`
 
 PowerShell: `(Get-Content client.py | Measure-Object -Line).Lines`
 
-*First used in 006*
+*First used in 006; `-c` added in 046*
 
 ### file: show a file's type and line endings
 

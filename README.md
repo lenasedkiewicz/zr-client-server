@@ -234,9 +234,11 @@ Accounts are stored in `users.json` (git-ignored) next to the server. Passwords 
 saved: each user gets a random salt and the file keeps a PBKDF2-HMAC-SHA256 hash
 (600,000 iterations). On Linux and macOS the file is created readable only by its owner
 (mode `0o600`). Usernames are 3–32 letters, digits or `_`; passwords need at least
-8 characters. Each account has a role, `user` (everyone who registers) or `admin` (created
-on first start), and the first admin is also `"protected": true` (see "First use"). Only an
-admin may run admin commands such as `stop` (see "Commands").
+8 characters, of any kind that UTF-8 can encode. (An emoji works in the client, but not at
+the admin prompt on Windows, which splits it in two and refuses it.) Each account has a
+role, `user` (everyone who registers) or `admin` (created on first start), and the first
+admin is also `"protected": true` (see "First use"). Only an admin may run admin commands
+such as `stop` (see "Commands").
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username
