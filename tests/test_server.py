@@ -20,11 +20,21 @@ from unittest import mock
 import client
 import server as server_module  # "server" is taken: tests use it for Server instances
 from client import make_client_context
-from config import ENCODING, HOST, PORT, ROLE_USER, SERVER_CREATED, SERVER_VERSION, USERS_FILE_MODE
+from config import (
+    ENCODING,
+    HOST,
+    MAX_MESSAGE_SIZE,
+    PORT,
+    ROLE_ADMIN,
+    ROLE_USER,
+    SERVER_CREATED,
+    SERVER_VERSION,
+    USERS_FILE_MODE,
+)
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
-from users import UserStore
+from users import StorageError, UserStore, UsersFileError
 
 # Test-only certificates (see tests/certs/README.md) - never used outside the tests.
 CERTS_DIR = os.path.join(os.path.dirname(__file__), "certs")
@@ -122,6 +132,46 @@ class HandleRequestTest(unittest.TestCase):
         self.assertEqual(response["command"], "info")
         self.assertIn("Login required", response["message"])
 
+    def register(self, username="alice", password="secret123"):
+        args = {"username": username, "password": password}
+        return self.handle({"command": "register", "args": args}, user=None)
+
+    def test_register_taken_name_gets_the_same_reply(self):
+        first = self.register("alice", "secret123")
+        taken = self.register("alice", "other-pass1")
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(taken, first)  # nothing in the reply tells the two apart
+        # The existing account is untouched: its password still works, the new one doesn't.
+        self.assertTrue(self.server.users.verify_password("alice", "secret123"))
+        self.assertFalse(self.server.users.verify_password("alice", "other-pass1"))
+
+    def break_saves(self):
+        """Make every save of the users file fail, as a read-only folder or a full disk would.
+
+        A directory where the temporary file goes makes the real ``os.open`` fail, on
+        Windows and Linux alike, with no mock.
+        """
+        os.mkdir(self.server.users.path + ".tmp")
+
+    def test_failed_save_gets_an_error_reply_and_changes_nothing(self):
+        self.break_saves()
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.register("alice", "secret123")
+        self.assertEqual(response, {"status": "error", "command": "register", "message": "The server could not save the change. Nothing was changed; try again later"})
+        # Memory still matches the file: the account that wasn't saved can't log in.
+        self.assertNotIn("alice", self.server.users.users)
+        self.assertFalse(self.server.users.verify_password("alice", "secret123"))
+        self.assertIn("register", logs.output[0])
+        self.assertNotIn("secret123", logs.output[0])  # the request is never logged
+
+    def test_register_hashes_even_when_the_name_is_taken(self):
+        # Equal work, so the response time doesn't tell the two cases apart either.
+        # Counting calls instead of timing them keeps the test exact and fast.
+        self.register("alice", "secret123")
+        with mock.patch.object(UserStore, "_hash", wraps=UserStore._hash) as hashed:
+            self.register("alice", "other-pass1")
+        hashed.assert_called_once()
+
     def test_ok(self):
         response = self.handle({"command": "info"})
         self.assertEqual(response, {
@@ -148,16 +198,154 @@ class HandleRequestTest(unittest.TestCase):
             "status": "error", "command": "login", "message": "Invalid username or password",
         })
 
+    # Half of a UTF-16 pair: a valid Python string and valid JSON, but UTF-8 can't encode it.
+    LONE_SURROGATE = "secret12\ud800"
+
+    def test_register_with_an_unencodable_password(self):
+        # UnicodeEncodeError is a ValueError, so without a check its text becomes the reply.
+        self.register("alice", "secret123")
+        for username in ("alice", "bob"):  # taken and free: the same reply
+            with self.subTest(username):
+                self.assertEqual(self.register(username, self.LONE_SURROGATE), {
+                    "status": "error", "command": "register",
+                    "message": "Password contains a character that can't be used",
+                })
+        self.assertNotIn("bob", self.server.users.users)
+
+    def test_login_with_an_unencodable_password_is_a_failed_login(self):
+        self.add_user("alice")
+        for username in ("alice", "nobody"):
+            with self.subTest(username):
+                args = {"username": username, "password": self.LONE_SURROGATE}
+                with mock.patch.object(UserStore, "_hash", wraps=UserStore._hash) as hashed:
+                    response = self.handle({"command": "login", "args": args}, user=None)
+                self.assertEqual(response, {
+                    "status": "error", "command": "login",
+                    "message": "Invalid username or password",
+                })
+                hashed.assert_called_once()  # equal work, so the time doesn't tell them apart
+                self.assertEqual(self.server.login_throttle.failures[username], 1)
+
+    def test_password_outside_ascii_works(self):
+        # The check refuses only what UTF-8 can't encode: Polish letters and emoji are fine.
+        password = "zażółć \U0001f600"
+        self.assertEqual(self.register("alice", password)["status"], "ok")
+        args = {"username": "alice", "password": password}
+        response = self.handle({"command": "login", "args": args}, user=None)
+        self.assertEqual(response["status"], "ok")
+
+    def add_user(self, username, role=ROLE_USER):
+        self.server.users.create_user(username, "secret123", role=role)
+
     def test_stop_clears_running(self):
+        self.add_user("root", ROLE_ADMIN)
         self.server.running = True
-        response = self.handle({"command": "stop"})
+        response = self.handle({"command": "stop"}, user="root")
         self.assertEqual(response["status"], "ok")
         self.assertFalse(self.server.running)
 
     def test_stop_requires_login(self):
         self.server.running = True
-        self.assertEqual(self.handle({"command": "stop"}, user=None)["status"], "error")
+        response = self.handle({"command": "stop"}, user=None)
+        self.assertEqual(response["status"], "error")
+        self.assertIn("Login required", response["message"])  # not "Admin only"
         self.assertTrue(self.server.running)
+
+    def test_stop_is_admin_only(self):
+        self.add_user("alice")
+        self.server.running = True
+        response = self.handle({"command": "stop"}, user="alice")
+        self.assertEqual(response, {"status": "error", "command": "stop", "message": "Admin only"})
+        self.assertTrue(self.server.running)
+        self.assertEqual(self.handle({"command": "info"}, user="alice")["status"], "ok")
+
+    def test_role_is_read_on_every_request(self):
+        # A role changed in the store counts on the next request, without logging in again.
+        self.add_user("alice")
+        self.server.running = True
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
+        self.server.users.users["alice"]["role"] = ROLE_ADMIN  # what "promote" (task 2.1) will do
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "ok")
+        self.server.users.users["alice"]["role"] = ROLE_USER
+        self.assertEqual(self.handle({"command": "stop"}, user="alice")["status"], "error")
+
+    def test_account_missing_from_the_store_is_not_an_admin(self):
+        self.assertEqual(self.handle({"command": "stop"}, user="ghost")["message"], "Admin only")
+
+    def test_unknown_access_level_denies(self):
+        # Deny by default: a typo in a level must lock the command, even for an admin.
+        self.add_user("root", ROLE_ADMIN)
+        handler, description, _ = self.server.commands["info"]
+        self.server.commands["info"] = (handler, description, "Admin")  # not "admin"
+        response = self.handle({"command": "info"}, user="root")
+        self.assertEqual(response, {"status": "error", "command": "info", "message": "Permission denied"})
+        self.assertNotIn("info", self.handle({"command": "help"}, user="root")["data"])
+
+    def test_unknown_role_is_not_an_admin(self):
+        for role in ("Admin", "superadmin", None, ["admin"]):
+            with self.subTest(role=role):
+                self.server.users.users["odd"] = {"role": role}
+                self.assertEqual(self.handle({"command": "stop"}, user="odd")["message"], "Admin only")
+
+    def test_users_lists_accounts_for_an_admin(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.server.users.users["root"]["protected"] = True
+        self.add_user("alice")
+        self.add_user("boss", ROLE_ADMIN)
+        response = self.handle({"command": "users"}, user="root")
+        self.assertEqual(response, {"status": "ok", "command": "users", "data": {
+            "total": 3,
+            "users": [  # file order: the order the accounts were created
+                {"username": "root", "role": ROLE_ADMIN, "protected": True},
+                {"username": "alice", "role": ROLE_USER, "protected": False},
+                {"username": "boss", "role": ROLE_ADMIN, "protected": False},
+            ],
+        }})
+
+    def test_users_never_shows_secrets(self):
+        # An allowlist: exactly these keys, so a field added to the record later can't leak.
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("alice")
+        for entry in self.handle({"command": "users"}, user="root")["data"]["users"]:
+            with self.subTest(entry=entry["username"]):
+                self.assertEqual(set(entry), {"username", "role", "protected"})
+
+    def test_users_is_admin_only(self):
+        self.add_user("alice")
+        response = self.handle({"command": "users"}, user="alice")
+        self.assertEqual(response, {"status": "error", "command": "users", "message": "Admin only"})
+        self.assertEqual(self.handle({"command": "info"}, user="alice")["status"], "ok")
+        self.assertIn("Login required", self.handle({"command": "users"}, user=None)["message"])
+
+    def test_users_list_is_capped_but_total_counts_all(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("alice")
+        self.add_user("bob")
+        with mock.patch.object(server_module, "MAX_LISTED_USERS", 2):
+            data = self.handle({"command": "users"}, user="root")["data"]
+        self.assertEqual(data["total"], 3)
+        self.assertEqual([entry["username"] for entry in data["users"]], ["root", "alice"])
+
+    def test_a_full_users_reply_fits_in_one_message(self):
+        # Guard for MAX_LISTED_USERS: the longest possible reply must stay under the client's
+        # MAX_MESSAGE_SIZE, or listing users would end the admin's own session.
+        records = self.server.users.users
+        for number in range(server_module.MAX_LISTED_USERS):
+            records[f"{number:03d}".ljust(32, "x")] = {"role": ROLE_ADMIN, "protected": True}
+        records["root"] = {"role": ROLE_ADMIN}
+        response = self.handle({"command": "users"}, user="root")
+        self.assertEqual(len(response["data"]["users"]), server_module.MAX_LISTED_USERS)
+        self.assertLess(len(json.dumps(response).encode(ENCODING)), MAX_MESSAGE_SIZE)
+
+    def test_help_lists_only_what_the_caller_may_run(self):
+        self.add_user("alice")
+        self.add_user("root", ROLE_ADMIN)
+        everyone = {"register", "login", "help"}
+        users = everyone | {"logout", "uptime", "info"}
+        admins = users | {"stop", "users"}
+        for user, expected in ((None, everyone), ("alice", users), ("root", admins)):
+            with self.subTest(user=user):
+                self.assertEqual(set(self.handle({"command": "help"}, user=user)["data"]), expected)
 
 
 class ServerCloseTest(unittest.TestCase):
@@ -257,23 +445,38 @@ class PortExclusivityTest(unittest.TestCase):
 class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
-    def run_main(self, make_context=None):
+    def run_main(self, make_context=None, admin_error=None, users_error=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
-        certificate's context, because ``server.crt`` is not in CI.
+        certificate's context, because ``server.crt`` is not in CI. ``admin_error`` and
+        ``users_error``, if given, are raised by the stand-ins for ``ensure_admin`` and
+        ``UserStore``.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
         output = io.StringIO()
         # main() would read the real users.json and ask for an admin; neither is under test.
-        with mock.patch("server.UserStore"), mock.patch("server.ensure_admin"), \
+        with mock.patch("server.UserStore", side_effect=users_error), \
+                mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
             with self.assertRaises(SystemExit) as raised:
                 server_module.main()
         self.assertEqual(raised.exception.code, 1)
         return output.getvalue()
+
+    def test_users_file_that_cant_be_saved_gives_a_message(self):
+        error = StorageError("Could not save users.json: [Errno 13] Permission denied")
+        output = self.run_main(admin_error=error)
+        self.assertIn("Could not save users.json: [Errno 13] Permission denied", output)
+        self.assertIn("Check that the server may write users.json", output)
+
+    def test_broken_users_file_gives_a_message(self):
+        error = UsersFileError("users.json: account 'bob' is not a valid record")
+        output = self.run_main(users_error=error)
+        self.assertIn("account 'bob' is not a valid record", output)
+        self.assertIn("Fix or restore users.json", output)
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.
@@ -444,7 +647,7 @@ class ServerTest(unittest.TestCase):
             return
         try:
             self.connect()
-            self.login_as("teardown")
+            self.login_as_admin("teardown")
             self.request("stop")
         finally:
             self.server.running = False  # fallback: the accept loop exits within a second
@@ -483,6 +686,16 @@ class ServerTest(unittest.TestCase):
         self.register(username, password)
         return self.login(username, password)
 
+    def login_as_admin(self, username="root", password="secret123"):
+        """Create an admin in the store (if needed) and log in, so admin commands can be used.
+
+        ``register`` only makes users; on a real server the first admin comes from the
+        terminal (``admin_setup.py``).
+        """
+        if username not in self.server.users.users:
+            self.server.users.create_user(username, password, role=ROLE_ADMIN)
+        return self.login(username, password)
+
     def test_listening_is_set_only_while_serving(self):
         server = Server(port=0, users=UserStore(self.users_path, iterations=1_000),
                         tls_context=make_server_context(TEST_CERT, TEST_KEY))
@@ -509,12 +722,17 @@ class ServerTest(unittest.TestCase):
         response = self.request("info")
         self.assertEqual(response["data"], {"version": SERVER_VERSION, "created": SERVER_CREATED})
 
-    def test_help_logged_in_lists_all_commands(self):
+    def test_help_for_a_user_leaves_out_admin_commands(self):
         self.login_as()
+        response = self.request("help")
+        self.assertEqual(set(response["data"]), {"register", "login", "logout", "uptime", "info", "help"})
+
+    def test_help_for_an_admin_lists_all_commands(self):
+        self.login_as_admin()
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop"},
+            {"register", "login", "logout", "uptime", "info", "help", "stop", "users"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -587,7 +805,7 @@ class ServerTest(unittest.TestCase):
         # Request smuggling: padding up to the limit, then a valid command on the same line.
         # If the session went on, the next read would return just the command and run it.
         self.server.max_message_size = 200
-        self.login_as()
+        self.login_as_admin()  # an admin, so a smuggled stop would really stop the server
         self.sock.sendall(b"x" * 201 + b'{"command": "stop"}\n')
         self.assertIn("too long", receive_message(self.sock_file)["message"])
         with self.assertRaises(ConnectionClosed):
@@ -635,12 +853,6 @@ class ServerTest(unittest.TestCase):
         self.register("bob", "secret123")
         users = self.server.users.users
         self.assertNotEqual(users["alice"]["hash"], users["bob"]["hash"])
-
-    def test_register_duplicate_username(self):
-        self.register()
-        response = self.register()
-        self.assertEqual(response["status"], "error")
-        self.assertIn("already exists", response["message"])
 
     def test_register_invalid_input(self):
         for args in (
@@ -757,7 +969,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.login("alice")["message"], self.login("nobody")["message"])
 
     def test_stop(self):
-        self.login_as()
+        self.login_as_admin()
         response = self.request("stop")
         self.assertEqual(response["status"], "ok")
         self.assertEqual(response["command"], "stop")
@@ -766,7 +978,7 @@ class ServerTest(unittest.TestCase):
 
     def test_stop_without_final_newline_does_not_stop_the_server(self):
         # "No \n, no message": a complete JSON object cut off by a close must not run.
-        self.login_as()
+        self.login_as_admin()  # an admin, so the stop would really stop the server if it ran
         with self.assertLogs("server", level="WARNING") as logs:
             self.sock.sendall(b'{"command": "stop"}')
             self.disconnect()
@@ -774,6 +986,32 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.thread.is_alive())
         self.assertIn("unterminated", logs.output[0])
         self.assertNotIn("stop", logs.output[0])  # the content is never logged
+
+    def test_users_over_the_network(self):
+        self.register("alice")
+        self.login_as_admin()
+        data = self.request("users")["data"]
+        self.assertEqual(data["total"], 2)
+        self.assertEqual({entry["username"] for entry in data["users"]}, {"alice", "root"})
+
+    def test_failed_save_keeps_the_session_and_the_server(self):
+        tmp_dir = self.users_path + ".tmp"
+        os.mkdir(tmp_dir)  # every save fails until it is removed
+        with self.assertLogs("server", level="WARNING"):
+            response = self.register()
+        self.assertEqual(response["status"], "error")
+        self.assertEqual(self.request("help")["status"], "ok")  # same session, still served
+        os.rmdir(tmp_dir)
+        self.disconnect()
+        self.assert_server_still_serves()  # a new client, and saving works again
+        self.assertTrue(self.thread.is_alive())
+
+    def test_stop_by_a_user_is_refused_and_the_session_goes_on(self):
+        self.login_as()
+        response = self.request("stop")
+        self.assertEqual(response, {"status": "error", "command": "stop", "message": "Admin only"})
+        self.assertEqual(self.request("info")["status"], "ok")  # same session, still served
+        self.assertTrue(self.thread.is_alive())
 
     def assert_server_still_serves(self):
         self.connect()

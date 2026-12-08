@@ -136,7 +136,24 @@ real `json` module. Combine with `-u` as `python -I -u probe.py`.
 Example: `python -I -u probe.py` (a throwaway experiment in the scratchpad: which exception
 each malformed input raises, and whether a text stream survives a decode error)
 
-*First used in 010*
+The script's own name counts too. A probe saved as `enum.py` broke at `import tempfile`
+(`partially initialized module 're' has no attribute 'compile'`), because `re` imported
+the probe instead of the stdlib `enum`. `-I` avoids that, and so does a name no module
+uses, such as `probe_register_leak.py`.
+
+*First used in 010; a script named after a module added in batch 9's pre-review*
+
+### python -B: don't write bytecode
+
+`python -B <file>`. Runs without writing `__pycache__/*.pyc` files. Python may reuse a cached
+`.pyc` when the source's size and modification time haven't changed, so a script that edits a
+module and re-runs it within a second could test the old code.
+
+Example: `python -B -m unittest tests.test_users`
+
+PowerShell: the same command.
+
+*First used in 045*
 
 ### PYTHONPATH: extra folders to import from
 
@@ -393,9 +410,15 @@ files git tracks, so it skips `.git/`, ignored files and virtualenvs.
 
 Example: `git grep -n "skip" tests`
 
+- `-E`: extended regular expressions, so `|` means "or" without a backslash.
+- `-- <path>…`: search only these paths. The `--` stops git reading a path as a commit name.
+
+Example: `git grep -n -E "two-file|Steps? 1.?7|config\.py:8" -- .claude docs/concepts README.md`
+finds the stale sentences of task 9.1 in one pass.
+
 PowerShell: the same command.
 
-*First used in 010*
+*First used in 010; `-E` and `-- <path>` added in task 9.1*
 
 ### git log: list commits
 
@@ -490,6 +513,15 @@ does only this.
 - `-b <new-branch> <start>`: create the branch at `<start>` instead of the current commit.
   Example: `git checkout -b chore/pre-review-skill master` (start from `master` while
   standing on an unmerged fix branch).
+  When `<start>` is a remote branch such as `origin/master`, git also makes the new branch
+  **track** it (`branch 'x' set up to track 'origin/master'`). A later `git pull` would then
+  pull `master`, and a `git push` would be aimed at `master` (the default `push.default=simple`
+  refuses because the names differ). Skip the link with `--no-track`, or remove it
+  afterwards with `git branch --unset-upstream`, which only forgets the tracked branch and
+  deletes nothing. The first `git push -u origin <branch>` then sets the right upstream.
+  Example: `git switch -c docs/review-doc-drift origin/master`, then
+  `git branch --unset-upstream` (start batch 9 from the newest `master` while batch 8's PR
+  is still open).
 - `-q`: quiet, no "Switched to branch" message.
 - ⚠️ `-- <path>…`: restore the files from the index, which **throws away** their uncommitted
   changes, with no undo. Safe only for changes you made a moment ago on purpose, or ones
@@ -504,7 +536,20 @@ Example: `git checkout feature/admin`; `git checkout -b fix/server-survives-bad-
 already-merged one)
 
 *First used in 008; `-b` added in the step 16 plan commit; `-q` added in 020; `git switch`
-first used in 021; start point added with the pre-review skill; `-- <path>` added in 026*
+first used in 021; start point added with the pre-review skill; `-- <path>` added in 026;
+remote start point and its tracking added in task 9.1*
+
+### git restore: discard changes to a file
+
+`git restore <path>`. ⚠️ Replaces the file with its staged version, or the last committed one
+if nothing is staged. Uncommitted changes to it are lost for good, so run `git status` and
+`git diff <path>` first. Safe when the changes are known to be unwanted.
+
+Example (046): `git restore tests/test_server.py`, after a script had emptied the file.
+
+PowerShell: the same command.
+
+*First used in 046*
 
 ### git merge: join another branch into the current one
 
@@ -638,6 +683,19 @@ Example: `gh pr view 1 --json headRefName,baseRefName,mergeable,title`;
 
 *First used in 008; `--jq`, `statusCheckRollup` added in 018*
 
+### gh pr checks: show a pull request's checks
+
+`gh pr checks <number>`. GitHub CLI: prints one line per check (CI job, GitGuardian) with
+its result (`pass`, `fail`, `pending`), how long it took and a link to its log. It exits
+non-zero while a check fails or is still running. A job appears twice when CI ran for both
+the `push` and the `pull_request` event.
+
+Example: `gh pr checks 12` (all 8 test jobs and GitGuardian passed before batch 8 was merged)
+
+PowerShell: the same command.
+
+*First used in batch 9's pre-review*
+
 ### gh pr create: open a pull request
 
 `gh pr create --base <branch> --title <title> --body-file <file>`. GitHub CLI: opens a pull
@@ -704,7 +762,8 @@ Example: `git ls-tree --name-only origin/feature/admin docs/concepts/`
 `git merge-tree --write-tree --name-only <branch1> <branch2>`. Performs the merge in memory
 and prints the resulting tree plus the conflicted files, leaving the working tree alone.
 Needs git 2.38+. Older versions only know the deprecated `git merge-tree <base> <b1> <b2>`
-form and fail with `usage:` (exit 129), as here; then just merge and `git merge --abort` if
+form and fail with `usage:` (exit 129), as here, or with `fatal: unknown rev --write-tree`
+(git 2.36 reads the flag as a commit name); then just merge and `git merge --abort` if
 needed.
 
 The old form still works as a preview. It prints a diff per file, with `changed in both` for
@@ -805,7 +864,19 @@ Example: `git stash push -m "task 3.1 logging WIP"`;
 If `pop` hits a conflict, the entry stays on the stack (`git stash list`) and nothing is
 lost. Resolve the conflict, then `git stash drop`.
 
-*First used in 011; `-m` added in 015, `-u` added in 016*
+- `apply`: like `pop`, but the entry stays on the stack. Neither one restores what was
+  **staged** unless you add `--index`: the changes come back unstaged, so a `git commit`
+  right after finds nothing to commit and fails.
+- `create`: builds a stash commit from the current changes and prints its hash. It leaves
+  the files, the index and the stack alone, which makes it a safe snapshot to hand to
+  another command.
+
+Example (task 9.1): `snap=$(git stash create)`, then the old
+[`git merge-tree`](#git-merge-tree-preview-a-merge-without-touching-files) form with
+`"$snap"` checks whether uncommitted work would conflict with another PR's branch, with
+nothing committed. PowerShell: `$snap = git stash create`.
+
+*First used in 011; `-m` added in 015, `-u` added in 016; `apply`, `create` added in task 9.1*
 
 ### git for-each-ref: list branches and tags with a format
 
@@ -848,7 +919,37 @@ mean the local branch and the remote copy are in sync, so it's safe to keep work
 
 Example: `git reflog -15 --date=short`
 
-*First used in 016*
+It's also how to undo a reset: `git reflog -4` shows `reset: moving to HEAD~1` and the hash
+`HEAD` pointed to before it.
+
+*First used in 016; undoing a reset added in task 9.1*
+
+### git reset --soft: move the branch pointer, keep the changes
+
+`git reset --soft <commit>`. Moves the current branch to `<commit>`. The index and the
+working tree aren't touched, so the changes of the commits you moved past show up as
+staged. `HEAD~1` means "one commit back" (the first parent).
+
+- `-q`: quiet.
+- ⚠️ It rewrites where the branch points. It's safe on a branch nobody else has, while the
+  reflog still holds the old hash. Never run it on a pushed branch, because pushing that
+  needs `--force`. `--hard` also overwrites the working tree and throws away uncommitted
+  changes. It isn't used in this repo.
+
+What happened in task 9.1: a chain meant to undo a temporary commit,
+`… && git commit -q -m tmp && … ; git reset -q --soft HEAD~1`, joined the reset with `;`,
+so it ran even though the commit had failed. It moved the branch one commit **behind**
+`master`. The edits were still in the working tree, and the reflog showed the old hash,
+so `git reset -q --soft 78082b9` put the branch back exactly. Lessons: join an undo to
+the step it undoes with `&&`, never `;`, and prefer commands that leave branches alone,
+like `git stash create`.
+
+Example: `git reflog -4`, then `git reset -q --soft 78082b9`.
+
+PowerShell: the same command. In Windows PowerShell 5.1, `&&` doesn't exist, so use
+`if ($?) { … }`.
+
+*First used in task 9.1*
 
 ### git worktree list: list working folders
 
@@ -1068,11 +1169,14 @@ PowerShell: `$env:TEMP`.
 `wc -l <files>`. Prints the number of lines in each file and a total. Used to see how long
 a file is before reading it.
 
+- `-c`: count bytes instead of lines. `0` means the file is empty. PowerShell:
+  `(Get-Item client.py).Length`.
+
 Example: `wc -l client.py tests/test_server.py`
 
 PowerShell: `(Get-Content client.py | Measure-Object -Line).Lines`
 
-*First used in 006*
+*First used in 006; `-c` added in 046*
 
 ### file: show a file's type and line endings
 
@@ -1233,6 +1337,19 @@ PowerShell: `Get-Content tests/test_server.py | Select-Object -First 80`
 
 *First used in 003*
 
+### nl: number lines
+
+`nl -ba <file>`. Prints a file with line numbers, for writing `file:line` references.
+
+- `-ba`: number **a**ll lines. Without it, `nl` skips blank lines, so its numbers don't
+  match the editor's.
+
+Example: `nl -ba users.py | sed -n 60,122p` (lines 60–122, numbered).
+
+PowerShell: `$i = 0; Get-Content users.py | ForEach-Object { $i++; "$i  $_" }`
+
+*First used in 044*
+
 ### awk: print lines between two patterns
 
 `awk '/<start>/{p=1} p{print NR": "$0} /<end>/{p=0}' <file>`. Prints every line from one
@@ -1245,7 +1362,19 @@ Example: `awk '/^<<<<<<< /{p=1} p{print NR": "$0} /^>>>>>>> /{p=0}' tests/test_s
 PowerShell: `Select-String -Pattern '^<<<<<<<' -Context 0,20 <file>` shows each match plus
 the next 20 lines (no exact range).
 
-*First used in 008*
+A condition can stand where the pattern goes. `length` is the current line's length,
+`FILENAME` the file's name and `FNR` the line number within that file (`NR` keeps
+counting across files).
+
+Example (038: lines a change made too long):
+`awk 'length > 99 {print FILENAME":"FNR": "length}' server.py users.py`.
+On a diff, `git diff -U0 server.py | awk '/^\+/ && length > 100'` shows only added lines
+that are long (`+` counts as one character).
+
+PowerShell: `Select-String -Path server.py -Pattern '^.{100,}'` (lines of 100 or more
+characters).
+
+*First used in 008; the length condition added in 038*
 
 ### cut: keep part of each line
 
@@ -1291,6 +1420,22 @@ cmd.exe.)
 
 *First used in 028*
 
+### comm -12: lines two sorted lists share
+
+`comm [-1] [-2] [-3] <file1> <file2>`. Compares two **sorted** lists and prints three
+columns: lines only in the first, lines only in the second, lines in both. Each `-N` hides
+column N, so `-12` leaves only the lines both share.
+
+Example (before merging `master` into batch 9): which files did both sides change since
+they split?
+`comm -12 <(git diff --name-only $(git merge-base HEAD origin/master) HEAD | sort) <(git diff --name-only $(git merge-base HEAD origin/master) origin/master | sort)`.
+Only those files can conflict. Here 4 were listed, and 1 really conflicted.
+
+PowerShell: `Compare-Object (git diff --name-only $b HEAD) (git diff --name-only $b origin/master) -IncludeEqual -ExcludeDifferent`,
+after `$b = git merge-base HEAD origin/master`.
+
+*First used in batch 9's pre-review*
+
 ### sort / uniq -c: count repeated lines
 
 `… | sort | uniq -c`. `sort` puts identical lines next to each other; `uniq -c` collapses
@@ -1303,6 +1448,27 @@ Example: `python -m unittest tests.test_server 2>&1 | grep -E "^(Ran|OK|FAILED)|
 PowerShell: `… | Group-Object | Select-Object Count, Name`.
 
 *First used in 011*
+
+### icacls: show who may open a file (Windows)
+
+`icacls <file>`. Prints a file's access control list (ACL), meaning which users and groups
+may do what with it. On Windows the ACL decides access. Python's file mode (`0o600`) only
+sets the read-only flag there. Each line is one entry, for example
+`BUILTIN\Users:(I)(RX)`:
+
+- `(I)`: inherited from the parent folder, not set on the file itself.
+- `F` full, `M` modify (read, write, delete), `RX` read and execute.
+
+Group names come in the system's language: `Użytkownicy uwierzytelnieni` is
+`Authenticated Users`, and Git Bash shows its Polish letters garbled.
+
+Example (036): `icacls users.json; icacls server.key` showed both files inherit
+`Authenticated Users:(M)` from `D:\`, so every local account could read and overwrite the
+password hashes and the TLS key. Run it in PowerShell. In Git Bash, options that start
+with `/` (e.g. `/grant`) get rewritten into paths unless you set
+[`MSYS_NO_PATHCONV=1`](#msys_no_pathconv-stop-git-bash-rewriting-paths).
+
+*First used in 036*
 
 ### printf: print text with escapes
 

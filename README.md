@@ -50,7 +50,7 @@ The launcher:
   window can be opened, e.g. over SSH. The launcher stops such a server whenever it ends:
   when the client exits, after a start-up timeout, or on Ctrl+C while it waits for start-up.
 
-Typing `stop` ends both the server and the client. Leaving the client with Ctrl+C / Ctrl+D
+Typing `stop` as an admin ends both the server and the client. Leaving the client with Ctrl+C / Ctrl+D
 keeps a windowed server running.
 
 ## Manual start
@@ -92,7 +92,7 @@ codes are the launcher's own, from before the client starts:
 
 | Code | Meaning |
 |------|---------|
-| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
+| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
 | 130 | Ctrl+C anywhere outside the client: at the admin prompt, while checking or starting the server, or while stopping it. A background server is stopped first |
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
@@ -111,10 +111,22 @@ Repeat password:
 Admin created: root
 ```
 
+This first admin is the **superadmin**: its record has `"protected": true`, and later
+steps let it demote other admins while nobody can demote or remove it. A `users.json` from
+before this flag existed is upgraded on the next start: the server marks its admin and says
+so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited file has several
+admins and none is protected, the first one in the file is marked, with a warning.
+
 Later starts skip this. Create the admin with the server stopped: the server reads
 `users.json` only when it starts, and its next save would overwrite changes made meanwhile.
 A server started without a terminal (e.g. in the background) refuses to start until an
-admin exists.
+admin exists. If creating or marking the admin can't save `users.json` (a read-only file or
+folder, a full disk), the server prints the file and the error, says to check that it may
+write there, and exits with code 1 before it listens. A `users.json` it can't use (not
+readable, not JSON, or with an account record that isn't valid) is refused the same way,
+naming the file and the first bad account. A valid record has no nested lists or objects, a
+hex salt and hash, and 1 to 6,000,000 iterations (`MAX_PBKDF2_ITERATIONS` in `config.py`).
+Fix or restore the file, or move it away to start again with no accounts.
 
 A new connection is logged out. Create an account once, then log in:
 
@@ -132,15 +144,21 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 
 ## Commands
 
-| Command  | Login required | Description |
-|----------|----------------|-------------|
-| `register <username>` | no | Creates a user account; the client asks for the password (hidden) |
-| `login <username>` | no | Logs in; the client asks for the password (hidden) |
-| `help`   | no  | Lists the commands you can use now (only the three above when logged out) |
-| `logout` | yes | Logs out of the current account |
-| `uptime` | yes | Returns how long the server has been running |
-| `info`   | yes | Returns the server version and its creation date |
-| `stop`   | yes | Stops both the server and the client |
+| Command  | Access | Description |
+|----------|--------|-------------|
+| `register <username>` | public | Creates a user account; the client asks for the password (hidden) |
+| `login <username>` | public | Logs in; the client asks for the password (hidden) |
+| `help`   | public | Lists the commands you can use now (only the three above when logged out) |
+| `logout` | user | Logs out of the current account |
+| `uptime` | user | Returns how long the server has been running |
+| `info`   | user | Returns the server version and its creation date |
+| `stop`   | admin | Stops both the server and the client |
+| `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
+
+Access levels: **public** works without logging in, **user** needs any account, and
+**admin** needs an account whose role in `users.json` is `admin`. The server checks the
+level before every command and reads the role on every request, so a role change counts at
+once. Hiding a command from `help` is only for convenience: the check is what protects it.
 
 ## Protocol
 
@@ -195,18 +213,39 @@ Response (protected command while logged out):
 {"status": "error", "command": "uptime", "message": "Login required: use 'login <username>' or 'register <username>'"}
 ```
 
+Response (admin command from a user account):
+
+```json
+{"status": "error", "command": "stop", "message": "Admin only"}
+```
+
+Response (`users`, as an admin; hashes and salts are never included):
+
+```json
+{"status": "ok", "command": "users", "data": {"total": 2, "users": [{"username": "root", "role": "admin", "protected": true}, {"username": "alice", "role": "user", "protected": false}]}}
+```
+
+`users` lists at most `MAX_LISTED_USERS` (200) accounts in file order, so the reply stays
+well under the 64 KiB message limit; `total` counts them all.
+
 ## User accounts
 
 Accounts are stored in `users.json` (git-ignored) next to the server. Passwords are never
 saved: each user gets a random salt and the file keeps a PBKDF2-HMAC-SHA256 hash
 (600,000 iterations). On Linux and macOS the file is created readable only by its owner
 (mode `0o600`). Usernames are 3–32 letters, digits or `_`; passwords need at least
-8 characters. Each account has a role, `user` (everyone who registers) or `admin` (created
-on first start); admin-only commands come in a later step.
+8 characters, of any kind that UTF-8 can encode. (An emoji works in the client, but not at
+the admin prompt on Windows, which splits it in two and refuses it.) Each account has a
+role, `user` (everyone who registers) or `admin` (created on first start), and the first
+admin is also `"protected": true` (see "First use"). Only an admin may run admin commands
+such as `stop` (see "Commands").
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username
-get the same error, so the server does not reveal which accounts exist.
+get the same error, so the server does not reveal which accounts exist. `register` keeps
+the same promise: a taken name gets the same reply as a free one
+(`If 'alice' was free, the account is ready. Log in to continue.`), costs the same hashing
+work, and leaves the existing account untouched.
 
 After 5 failed logins for the same username, logging in as that user is blocked for
 60 seconds (`MAX_FAILED_LOGINS`, `LOGIN_LOCKOUT_SECONDS` in `config.py`), even from a new
@@ -214,6 +253,70 @@ connection. Unknown usernames are counted the same way. The counters live in mem
 are cleared when the server restarts.
 
 Passwords travel inside the TLS connection, so a packet capture sees only ciphertext.
+
+## Security assumptions
+
+This is the server's threat model: who it trusts, what it protects, and the gaps it knowingly
+leaves. It's a learning project for one machine. Read this before running it anywhere else.
+
+### Who can reach it
+
+- The server listens on `127.0.0.1` only (`HOST` in `config.py`), so only programs on the
+  same machine can connect. Every local user and process is a possible client. Exposing it
+  to a network (`HOST = "0.0.0.0"`) isn't supported: the gaps below would then be open to
+  anyone on that network.
+- **Registration is open.** `register` needs no login, so anyone who can connect can create
+  an account and log in. "Has an account" is not a barrier: the real trust boundary is
+  "can run a program on this machine".
+- The only step that needs more than a connection is creating the first admin, which happens
+  in a terminal on the server machine (see "First use").
+
+### What is protected
+
+Most values live in `config.py`, under the names given here.
+
+| What | How | Where |
+|------|-----|-------|
+| Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
+| Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
+| The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`), and the list never includes hashes or salts | `server.py`, `users.py` |
+| Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
+| Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
+| Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
+| Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
+
+### What isn't (known gaps)
+
+- **One client at a time is a denial-of-service surface.** Whoever is connected holds the
+  server, and everyone else waits. The idle timeout frees the slot after 120 s of silence,
+  but a client that sends one byte just under every 120 s keeps it ("slowloris", see
+  "Protocol"). Only a deadline per message, or serving clients concurrently, would fix it.
+- **The lockout can be used as a weapon.** Failures count per username, not per client (every
+  client is `127.0.0.1` anyway). So anyone who knows a username, the admin's for example,
+  can keep it locked by failing 5 logins a minute. The counters are kept in memory, so a
+  restart clears them.
+- **Register, then log in, still tells whether a name was taken.** Usernames are chosen and
+  must be unique, so uniqueness can be tested: register `admin` with a random password,
+  then log in with it. A failed login means the name already existed. Each name tried costs
+  one login failure, which the lockout counts. Only a sign-up confirmed out of band (an
+  emailed link, say) closes this fully. A new account also writes `users.json`, which a
+  taken name skips: milliseconds, against the much longer hashing time.
+- **`register` has no rate limit.** One client can create accounts, or test names as above,
+  as fast as the password hashing allows.
+- **On Windows the file modes don't apply.** `users.json` and `server.key` get their folder's
+  permissions (ACLs). Inside your user profile that is usually owner-only. In a folder like
+  `D:\Programming` it's often readable, and even writable, by every local account. Check
+  with `icacls users.json`.
+- **`server.key` is an unencrypted file.** Anyone who can read it can pose as the server.
+  Keep it as private as `users.json`: it's git-ignored, but its permissions are up to you.
+- **A failing disk tells taken names from free ones.** While `users.json` can't be saved,
+  `register` with a taken name still gets the usual reply (nothing needs saving), and a free
+  one gets "could not save". Saying "the account is ready" when it wasn't saved would be
+  wrong, so the leak lasts as long as the fault, which the server log shows.
+- **No audit trail.** The log records connects and disconnects, but not which user logged
+  in or ran `stop`.
 
 ## Project structure
 
@@ -226,7 +329,7 @@ zr-client-server/
 ├── protocol.py    # send/receive JSON message helpers
 ├── users.py       # user accounts with salted password hashes
 ├── throttle.py    # temporary lockout after failed logins
-├── admin_setup.py # creates the first admin account on first start
+├── admin_setup.py # creates the first admin (the protected superadmin) on first start
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
 ├── tests/
 │   ├── certs/         # test-only certificates (never use them elsewhere)
@@ -234,7 +337,8 @@ zr-client-server/
 │   ├── test_client.py
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
-│   └── test_server.py
+│   ├── test_server.py
+│   └── test_users.py  # loading and saving users.json when something goes wrong
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

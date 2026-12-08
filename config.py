@@ -16,6 +16,11 @@ USERS_FILE = "users.json"
 USERS_FILE_MODE = 0o600  # owner read/write only: the file holds password hashes
 # OWASP (2023) recommends at least 600,000 iterations for PBKDF2-HMAC-SHA256.
 PBKDF2_ITERATIONS = 600_000
+# Most iterations a record in users.json may ask for; the server refuses to start with more.
+# Each login repeats the stored count, and a huge one would hold the only client slot (or
+# overflow pbkdf2_hmac). Ten times the default leaves room to raise it, and such a login still
+# ends within the client's REPLY_TIMEOUT.
+MAX_PBKDF2_ITERATIONS = 6_000_000
 USERNAME_PATTERN = r"[A-Za-z0-9_]{3,32}"
 MIN_PASSWORD_LENGTH = 8
 # Account roles; a record without "role" (created before step 13) is a regular user.
@@ -24,6 +29,10 @@ ROLE_ADMIN = "admin"
 # Failed logins per username before a temporary lockout, and how long it lasts.
 MAX_FAILED_LOGINS = 5
 LOGIN_LOCKOUT_SECONDS = 60
+# Most accounts one `users` reply lists; "total" still counts them all. Registration is open,
+# so the number of accounts has no limit, but a reply must fit in MAX_MESSAGE_SIZE or the
+# client refuses it. 200 entries of the longest usernames are about 17 KB (checked by a test).
+MAX_LISTED_USERS = 200
 
 # TLS (create the pair once with openssl - see README "Setup")
 TLS_CERT_FILE = "server.crt"
