@@ -143,6 +143,18 @@ uses, such as `probe_register_leak.py`.
 
 *First used in 010; a script named after a module added in batch 9's pre-review*
 
+### python -B: don't write bytecode
+
+`python -B <file>`. Runs without writing `__pycache__/*.pyc` files. Python may reuse a cached
+`.pyc` when the source's size and modification time haven't changed, so a script that edits a
+module and re-runs it within a second could test the old code.
+
+Example: `python -B -m unittest tests.test_users`
+
+PowerShell: the same command.
+
+*First used in 045*
+
 ### PYTHONPATH: extra folders to import from
 
 `PYTHONPATH=<dir> python <script>`. Adds `<dir>` to the front of `sys.path` for that one

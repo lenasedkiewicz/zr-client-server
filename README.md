@@ -282,7 +282,7 @@ Most values live in `config.py`, under the names given here.
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
-| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't | `users.py`, `server.py` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
@@ -336,7 +336,7 @@ zr-client-server/
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
-│   └── test_users.py  # loading users.json: a broken file is refused
+│   └── test_users.py  # loading and saving users.json when something goes wrong
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

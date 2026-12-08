@@ -5,6 +5,7 @@ Passwords are never stored. Each user gets a random salt, and the file keeps
 hashing it again with the same salt and comparing the results in constant time.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -119,7 +120,8 @@ class UserStore:
         """Write ``self.users`` to the file; raise ``StorageError`` if that fails.
 
         Callers change ``self.users`` first and undo the change when this raises, so memory
-        always matches the file.
+        always matches the file. On any failure the temporary file is deleted: it holds every
+        password hash.
         """
         # Write to a temporary file and swap it in, so a crash mid-write
         # never leaves a half-written users file behind.
@@ -129,9 +131,17 @@ class UserStore:
             # readable by other users, not even briefly. On Windows this only sets the
             # read-only flag; access there is governed by ACLs. The umask can only remove bits.
             fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, USERS_FILE_MODE)
-            with os.fdopen(fd, "w", encoding=ENCODING) as f:
-                json.dump(self.users, f, indent=2)
-            os.replace(tmp_path, self.path)
+            # From here on the temporary file is ours to clean up, after Ctrl+C too.
+            try:
+                with os.fdopen(fd, "w", encoding=ENCODING) as f:
+                    json.dump(self.users, f, indent=2)
+                os.replace(tmp_path, self.path)
+            except BaseException:
+                # The with block has closed the file; Windows can't delete an open one. Best
+                # effort: if this fails too, the first error is still the one to report.
+                with contextlib.suppress(OSError):
+                    os.remove(tmp_path)
+                raise
         except OSError as error:
             raise StorageError(f"Could not save {self.path}: {error}") from error
 

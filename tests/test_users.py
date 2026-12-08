@@ -1,12 +1,14 @@
-"""Tests for loading the users file: a broken file is refused with a clear message."""
+"""Tests for the users file: a broken one is refused, and a failed save leaves nothing behind."""
 
+import errno
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from config import MAX_PBKDF2_ITERATIONS, ROLE_ADMIN
-from users import UserStore, UsersFileError
+from users import StorageError, UserStore, UsersFileError
 
 
 class LoadUsersFileTest(unittest.TestCase):
@@ -88,6 +90,68 @@ class LoadUsersFileTest(unittest.TestCase):
         with self.assertRaises(UsersFileError) as caught:
             UserStore(self.path)
         self.assertIsInstance(caught.exception.__cause__, OSError)
+
+
+class FailedSaveTest(unittest.TestCase):
+    """A failed save must not leave its temporary file, which holds every password hash."""
+
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "users.json")
+        self.tmp_path = self.path + ".tmp"
+        self.store = UserStore(self.path, iterations=1_000)
+
+    def save_one_account(self):
+        """Create root and return the file's bytes, to check later that they didn't change."""
+        self.store.create_user("root", "secret123")
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def assert_file_unchanged(self, before):
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_failed_swap_leaves_no_temporary_file(self):
+        # A real failure on Windows and Linux alike: a file can't replace a folder.
+        os.mkdir(self.path)
+        with self.assertRaises(StorageError):
+            self.store.create_user("alice", "secret123")
+        self.assertFalse(os.path.exists(self.tmp_path))
+
+    def test_failed_write_leaves_no_temporary_file(self):
+        before = self.save_one_account()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch("users.json.dump", side_effect=full):
+            with self.assertRaises(StorageError) as caught:
+                self.store.create_user("alice", "secret123")
+        self.assertIs(caught.exception.__cause__, full)
+        self.assertFalse(os.path.exists(self.tmp_path))
+        self.assert_file_unchanged(before)
+
+    def test_interrupted_write_leaves_no_temporary_file(self):
+        # Ctrl+C isn't an Exception, so "except OSError" alone would miss it.
+        before = self.save_one_account()
+        with mock.patch("users.json.dump", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.create_user("alice", "secret123")
+        self.assertFalse(os.path.exists(self.tmp_path))
+        self.assert_file_unchanged(before)
+
+    def test_failed_clean_up_does_not_hide_the_first_error(self):
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch("users.json.dump", side_effect=full),                 mock.patch("users.os.remove", side_effect=PermissionError) as remove:
+            with self.assertRaises(StorageError) as caught:
+                self.store.create_user("alice", "secret123")
+        remove.assert_called_once_with(self.tmp_path)
+        self.assertIs(caught.exception.__cause__, full)
+
+    def test_temporary_file_that_cant_be_opened_is_not_deleted(self):
+        # The save didn't create it, so it isn't the save's to delete.
+        with mock.patch("users.os.open", side_effect=PermissionError),                 mock.patch("users.os.remove") as remove:
+            with self.assertRaises(StorageError):
+                self.store.create_user("alice", "secret123")
+        remove.assert_not_called()
 
 
 if __name__ == "__main__":

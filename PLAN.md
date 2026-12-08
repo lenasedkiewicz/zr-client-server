@@ -42,7 +42,7 @@ zr-client-server/
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
-│   └── test_users.py    # loading users.json: a broken file is refused (step 20)
+│   └── test_users.py    # loading and saving users.json when something goes wrong (step 20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -550,6 +550,11 @@ One fix per commit, test first.
   `MAX_PBKDF2_ITERATIONS` (6,000,000, so a login still ends within the client's
   `REPLY_TIMEOUT`), and a record may not hold lists or objects.
   Commit: `fix: refuse a users file with huge iterations or deep nesting`.
+- **A failed save left password hashes behind** (second pre-review, 2026-12-08).
+  `users.json.tmp` stayed on disk and wasn't git-ignored. `_save` now deletes it on any
+  failure, Ctrl+C included, and `.gitignore` covers `users.json*`: a killed process can't
+  clean up, and an operator's `users.json.bak` holds the same hashes.
+  Commit: `fix: don't leave password hashes behind after a failed save`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
