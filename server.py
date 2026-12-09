@@ -136,6 +136,11 @@ class Server:
                 "Makes an admin a regular user: demote <username>",
                 ACCESS_SUPERADMIN,
             ),
+            "remove": (
+                self.cmd_remove,
+                "Deletes a regular user's account: remove <username>",
+                ACCESS_ADMIN,
+            ),
         }
 
     def may_run(self, level, session):
@@ -220,6 +225,14 @@ class Server:
         username = args.get("username")
         self.users.demote(username)
         return {"message": f"{username} is now a regular user"}
+
+    def cmd_remove(self, args, session):
+        username = args.get("username")
+        self.users.remove(username)
+        # Only after the account is gone: anyone may register the name now, and a new owner
+        # must not start locked out or part-way to a lockout.
+        self.login_throttle.forget(username)
+        return {"message": f"{username} has been removed"}
 
     def cmd_stop(self, args, session):
         self.running = False

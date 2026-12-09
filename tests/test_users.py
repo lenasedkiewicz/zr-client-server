@@ -262,5 +262,59 @@ class DemoteTest(unittest.TestCase):
         self.assertEqual(self.store.users["bob"], before)
 
 
+class RemoveTest(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "users.json")
+        self.store = UserStore(self.path, iterations=1_000)
+        self.store.create_user("root", "secret123", role=ROLE_ADMIN, protected=True)
+        self.store.create_user("bob", "secret123")
+        self.store.create_user("carol", "secret123")
+
+    def test_removal_is_saved_and_keeps_the_others(self):
+        self.store.remove("bob")
+        saved = UserStore(self.path, iterations=1_000)  # as the next start loads it
+        self.assertEqual(list(saved.users), ["root", "carol"])
+        self.assertFalse(saved.verify_password("bob", "secret123"))
+
+    def test_record_without_a_role_is_a_user(self):
+        del self.store.users["bob"]["role"]  # a file from before step 13
+        self.store.remove("bob")
+        self.assertNotIn("bob", self.store.users)
+
+    def test_admins_are_not_removed(self):
+        self.store.create_user("boss", "secret123", role=ROLE_ADMIN)
+        for name in ("root", "boss"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "Admins can't be removed"):
+                    self.store.remove(name)
+                self.assertEqual(self.store.role_of(name), ROLE_ADMIN)
+
+    def test_unknown_role_is_not_removed(self):
+        for role in ("Admin", "superadmin", "", None):
+            with self.subTest(role=role):
+                self.store.users["bob"]["role"] = role
+                with self.assertRaisesRegex(ValueError, "only a regular user can be removed"):
+                    self.store.remove("bob")
+                self.assertIn("bob", self.store.users)
+
+    def test_unknown_name_is_refused(self):
+        for name in ("nobody", "BOB", None, ["bob"], {"bob": 1}):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "No such user"):
+                    self.store.remove(name)
+        self.assertEqual(list(self.store.users), ["root", "bob", "carol"])
+
+    def test_failed_save_is_undone_in_place(self):
+        before = json.dumps(self.store.users)
+        os.mkdir(self.path + ".tmp")  # every save fails
+        with self.assertRaises(StorageError):
+            self.store.remove("bob")
+        # Same records in the same order: bob isn't moved to the end.
+        self.assertEqual(json.dumps(self.store.users), before)
+        self.assertTrue(self.store.verify_password("bob", "secret123"))
+
+
 if __name__ == "__main__":
     unittest.main()

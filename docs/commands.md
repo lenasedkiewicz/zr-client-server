@@ -332,8 +332,19 @@ During a merge, `git diff` with no arguments shows only the conflicted files, in
 - `--quiet`: print nothing, and exit 0 if there are no differences, 1 if there are. Made
   for scripts: `git diff --quiet -- run.py && echo "run.py clean"` (032: check that a file
   has no uncommitted changes before mutating it, and that it's back to HEAD afterwards).
+- `--ignore-cr-at-eol`: treat a line that differs only by a carriage return at its end
+  (`\r\n` against `\n`) as unchanged. Useful on Windows when a tool rewrote a file's line
+  endings: the diff shows only the real edits. It changes what is *shown*, not what is
+  committed. Example (050): `git diff --stat --ignore-cr-at-eol`. Check the endings
+  themselves with [git ls-files --eol](#git-ls-files-list-tracked-files).
+- `--cached` (same as `--staged`): compare the staged changes with the last commit, i.e.
+  what `git commit` would record now. Plain `git diff` shows only what is *not* staged yet.
+- `--numstat`: like `--stat`, but as plain numbers (added, removed, path), one file per
+  line. A file whose counts are close to its whole length was rewritten, usually its line
+  endings. Example (050): `git diff --cached --numstat` showed 1616 added and 1609 removed
+  in `docs/commands.md`, after a script had turned every LF into CRLF.
 
-*First used in 001; commit and `--` forms added in 007; merge view added in 008; `-U<n>` added in 017; `...` and `':!'` added with the pre-review skill; `--quiet` added in 032*
+*First used in 001; commit and `--` forms added in 007; merge view added in 008; `-U<n>` added in 017; `...` and `':!'` added with the pre-review skill; `--quiet` added in 032; `--ignore-cr-at-eol`, `--cached` and `--numstat` added in 050*
 
 ### git add: stage changes
 
@@ -547,9 +558,15 @@ if nothing is staged. Uncommitted changes to it are lost for good, so run `git s
 
 Example (046): `git restore tests/test_server.py`, after a script had emptied the file.
 
+- `--staged`: unstage the file: the index goes back to the last commit, and the working
+  tree is left alone. Safe: nothing you wrote is lost.
+- `--staged --worktree`: ⚠️ both at once: unstage it *and* put the working copy back to
+  the last commit. Example (050): `git restore --staged --worktree docs/commands.md`,
+  after a staged edit had rewritten every line ending, so it could be redone cleanly.
+
 PowerShell: the same command.
 
-*First used in 046*
+*First used in 046; `--staged` and `--worktree` added in 050*
 
 ### git merge: join another branch into the current one
 

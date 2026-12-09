@@ -289,6 +289,32 @@ class UserStore:
         kept = {field: value for field, value in record.items() if field != "protected"}
         self._replace_record(username, {**kept, "role": ROLE_USER})
 
+    def remove(self, username):
+        """Delete the regular user ``username``.
+
+        Raises ``ValueError`` with a user-facing message if there is no such account or it
+        isn't a regular user (admins and the superadmin can't be removed, so neither can the
+        calling admin), and ``StorageError`` if the file can't be written; the account is
+        then left in place. The caller checks who may remove, and clears data kept elsewhere.
+        """
+        record = self.users.get(username) if isinstance(username, str) else None
+        if record is None:
+            raise ValueError("No such user")
+        role = record.get("role", ROLE_USER)
+        if role == ROLE_ADMIN:
+            raise ValueError("Admins can't be removed")
+        if role != ROLE_USER:  # a hand-edited file: deny by default
+            raise ValueError(f"{username} has an unknown role: only a regular user can be removed")
+        # A new dict, not del: undoing a del would put the account back at the end, and the
+        # file order matters (mark_superadmin protects the first admin in it).
+        previous = self.users
+        self.users = {name: kept for name, kept in previous.items() if name != username}
+        try:
+            self._save()
+        except StorageError:
+            self.users = previous  # memory matches the file again
+            raise
+
     def list_accounts(self):
         """Return ``{"username", "role", "protected"}`` for each account, in file order.
 

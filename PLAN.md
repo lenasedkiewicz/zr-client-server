@@ -42,7 +42,7 @@ zr-client-server/
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
-│   └── test_users.py    # the users.json store: broken files, failed saves, promote, demote (steps 19-20)
+│   └── test_users.py    # the users.json store: broken files, failed saves, promote, demote, remove (steps 19-20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -596,6 +596,9 @@ One fix per commit, test first.
    `demote`. As the first admin: `demote root` (your own name) → "The superadmin can't be
    demoted"; `demote alice` → "alice is now a regular user"; in `alice`'s session, still
    open, `users` → "Admin only"; `demote alice` again → "alice is not an admin".
+   As the first admin: `remove root` → "Admins can't be removed"; `remove alice` → "alice
+   has been removed"; `users` no longer lists her; `logout`, then `login alice` → "Invalid
+   username or password"; `register alice` with a new password works, and so does logging in.
    `logout` → back to `> `.
 8. *(step 10)* Without `server.crt`/`server.key` the server refuses to start and prints the
    `openssl` command. With them, client and server work as before; a capture (Wireshark on

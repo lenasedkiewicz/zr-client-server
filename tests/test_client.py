@@ -62,7 +62,7 @@ class BuildRequestTest(unittest.TestCase):
         return request, output.getvalue()
 
     def test_role_commands_send_the_username_as_an_argument(self):
-        for command in ("promote", "demote"):
+        for command in ("promote", "demote", "remove"):
             for line in (f"{command} bob", f"  {command.upper()}   bob "):
                 with self.subTest(line=line):
                     request, output = self.build(line)
@@ -83,7 +83,7 @@ class BuildRequestTest(unittest.TestCase):
                 })
 
     def test_wrong_number_of_arguments_sends_nothing(self):
-        for command in ("register", "login", "promote", "demote"):
+        for command in ("register", "login", "promote", "demote", "remove"):
             for line in (command, f"{command} bob carol"):
                 with self.subTest(line=line):
                     request, output = self.build(line)

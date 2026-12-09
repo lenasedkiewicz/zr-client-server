@@ -236,7 +236,12 @@ Branch `feat/user-management`.
 - **Test:** a removed user can't log in; removing an admin is refused; the file no longer
   has the record.
 - **Answer before coding:** the removed name can be registered again. What could go wrong
-  once that user has messages (batch 3)?
+  once that user has messages (batch 3)? *Answered when briefed:* the data is keyed by the
+  name, so anything left under it goes to whoever registers it next. Removing an account
+  must remove all of its data: task 3.1 now says so.
+- **Done as:** `UserStore.remove` swaps in a new dict without the account and swaps the old
+  one back if the save fails, so the file order (which `mark_superadmin` relies on) is
+  kept. `LoginThrottle.forget` clears the count only after the account is gone.
 - **Commit:** `feat: let admins remove user accounts`
 
 ## Batch 3: sending private messages
@@ -249,8 +254,13 @@ Branch `feat/messages-send`.
   start, save atomically (temporary file, then `os.replace`) with the owner-only mode.
   Move the atomic write into one shared helper rather than copying it. Add
   `messages.json` to `.gitignore`. At start, drop inboxes whose user no longer exists (left
-  by a crash between the two writes of `remove`). `remove <name>` now deletes the inbox
-  too.
+  by a crash between the two writes of `remove`). `remove <name>` now deletes **all** data
+  kept under the name: the unread inbox and the read list (decided in task 2.3: a removed
+  name can be registered again, so anything left under it would go to the new owner).
+  Decide too what happens to messages the removed user *sent*: they name the sender, so
+  once someone registers the name again they look as if the new owner wrote them. Options:
+  delete them, or keep them and mark the sender as removed. Any new per-user data later
+  must be added to `remove` as well.
 - **Error paths:** a missing `messages.json` means no messages yet. A file that isn't valid
   JSON, or has the wrong shape, stops the start-up with a message that names the file, not
   a traceback in the middle of a request.

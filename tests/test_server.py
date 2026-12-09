@@ -458,13 +458,85 @@ class HandleRequestTest(unittest.TestCase):
         self.assertIn("could not save", response["message"])
         self.assertEqual(self.handle({"command": "users"}, user="boss")["status"], "ok")
 
+    def remove(self, username, by="root"):
+        return self.handle({"command": "remove", "args": {"username": username}}, user=by)
+
+    def login_reply(self, username, password="secret123"):
+        args = {"username": username, "password": password}
+        return self.handle({"command": "login", "args": args}, user=None)
+
+    def test_admin_removes_a_user(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.assertEqual(self.remove("bob"), {
+            "status": "ok", "command": "remove", "data": {"message": "bob has been removed"},
+        })
+        self.assertEqual(self.login_reply("bob")["message"], "Invalid username or password")
+        with open(self.server.users.path, encoding=ENCODING) as f:
+            self.assertEqual(list(json.load(f)), ["root"])
+
+    def test_remove_is_admin_only(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("alice")
+        self.add_user("bob")
+        refused = self.remove("bob", by="alice")
+        self.assertEqual(refused, {"status": "error", "command": "remove", "message": "Admin only"})
+        self.assertIn("Login required", self.remove("bob", by=None)["message"])
+        self.assertIn("bob", self.server.users.users)
+
+    def test_remove_refuses_a_bad_target(self):
+        self.add_superadmin()
+        self.add_user("boss", ROLE_ADMIN)
+        self.add_user("bob")
+        before = json.dumps(self.server.users.users)
+        for by, target, message in (
+            ("root", "nobody", "No such user"),
+            ("root", "BOB", "No such user"),  # usernames are case-sensitive
+            ("root", None, "No such user"),
+            ("root", ["bob"], "No such user"),
+            ("root", {"bob": 1}, "No such user"),
+            ("root", "boss", "Admins can't be removed"),
+            ("root", "root", "Admins can't be removed"),  # the superadmin, even by itself
+            ("boss", "boss", "Admins can't be removed"),  # nor any admin by themselves
+            ("boss", "root", "Admins can't be removed"),
+        ):
+            with self.subTest(by=by, target=target):
+                self.assertEqual(self.remove(target, by=by), {
+                    "status": "error", "command": "remove", "message": message,
+                })
+        no_args = self.handle({"command": "remove"}, user="root")
+        self.assertEqual(no_args["message"], "No such user")
+        self.assertEqual(json.dumps(self.server.users.users), before)
+
+    def test_removed_name_is_registered_again_without_a_lockout(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        throttle = self.server.login_throttle
+        for _ in range(throttle.max_failures):
+            self.login_reply("bob", "wrong-pass1")
+        self.assertIn("Too many failed logins", self.login_reply("bob")["message"])
+        self.remove("bob")
+        self.register("bob", "new-pass123")  # someone else now
+        self.assertEqual(self.login_reply("bob", "new-pass123")["status"], "ok")
+
+    def test_failed_save_leaves_the_user_and_the_lockout(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.login_reply("bob", "wrong-pass1")
+        self.break_saves()
+        with self.assertLogs("server", level="WARNING"):
+            response = self.remove("bob")
+        self.assertIn("could not save", response["message"])
+        self.assertIn("bob", self.server.users.users)
+        self.assertEqual(self.server.login_throttle.failures["bob"], 1)
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("boss", ROLE_ADMIN)
         self.add_superadmin()
         everyone = {"register", "login", "help"}
         users = everyone | {"logout", "uptime", "info"}
-        admins = users | {"stop", "users", "promote"}
+        admins = users | {"stop", "users", "promote", "remove"}
         superadmin = admins | {"demote"}
         for user, expected in (
             (None, everyone), ("alice", users), ("boss", admins), ("root", superadmin),
@@ -857,7 +929,8 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop", "users", "promote"},
+            {"register", "login", "logout", "uptime", "info", "help", "stop", "users", "promote",
+             "remove"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -1141,6 +1214,14 @@ class ServerTest(unittest.TestCase):
         self.connect()
         self.login("boss")
         self.assertEqual(self.request("users")["message"], "Admin only")
+
+    def test_remove_over_the_network(self):
+        self.register("bob")
+        self.login_as_admin()
+        self.assertEqual(self.request("remove", {"username": "bob"})["status"], "ok")
+        self.disconnect()
+        self.connect()
+        self.assertEqual(self.login("bob")["message"], "Invalid username or password")
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

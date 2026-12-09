@@ -21,7 +21,7 @@ from protocol import ConnectionClosed, MessageTooLong, receive_message, send_mes
 
 
 # Commands typed as "<command> <username>". Any other line is sent as it is.
-USERNAME_COMMANDS = ("register", "login", "promote", "demote")
+USERNAME_COMMANDS = ("register", "login", "promote", "demote", "remove")
 
 
 def build_request(line):
