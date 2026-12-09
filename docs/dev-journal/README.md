@@ -57,3 +57,4 @@ Steps 1–7 of `PLAN.md` were built before the journal started and have no entri
 - 046 · 2026-12-08 · [Reject a password that can't be encoded with a clear message](046-unencodable-password.md): UnicodeEncodeError is a ValueError; an error message has an audience; every failed login takes the same path; open("w") empties the file first
 - 047 · 2026-12-08 · [Drop record checks that loading already guarantees](047-drop-dead-record-checks.md): check once at the boundary, then trust it; a check that can't fail misleads; when a test may be deleted
 - 048 · 2026-12-08 · [Let admins promote a user to admin](048-promote-a-user.md): validate on the side that enforces; granting power wakes up old data; build a new value, then swap it in
+- 049 · 2026-12-09 · [Let the superadmin demote an admin](049-demote-an-admin.md): least privilege applies to admins too; a finer rule is a new access level, not an if in the handler; refusals follow the level

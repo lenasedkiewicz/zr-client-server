@@ -387,13 +387,88 @@ class HandleRequestTest(unittest.TestCase):
         self.assertIn("could not save", response["message"])
         self.assertEqual(self.handle({"command": "users"}, user="bob")["message"], "Admin only")
 
+    def add_superadmin(self, username="root"):
+        self.server.users.create_user(username, "secret123", role=ROLE_ADMIN, protected=True)
+
+    def demote(self, username, by="root"):
+        return self.handle({"command": "demote", "args": {"username": username}}, user=by)
+
+    def test_superadmin_demotes_an_admin(self):
+        self.add_superadmin()
+        self.add_user("boss", ROLE_ADMIN)
+        self.server.running = True
+        self.assertEqual(self.demote("boss"), {
+            "status": "ok", "command": "demote", "data": {"message": "boss is now a regular user"},
+        })
+        # The very next request: an open session loses the role at once.
+        self.assertEqual(self.handle({"command": "stop"}, user="boss")["message"], "Admin only")
+        self.assertTrue(self.server.running)
+        self.assertEqual(self.handle({"command": "info"}, user="boss")["status"], "ok")
+
+    def test_demote_is_superadmin_only(self):
+        self.add_superadmin()
+        self.add_user("boss", ROLE_ADMIN)
+        self.add_user("chief", ROLE_ADMIN)
+        self.add_user("alice")
+        for by, target in (
+            ("boss", "chief"),  # admins can't demote each other
+            ("boss", "boss"),  # nor themselves
+            ("boss", "root"),
+            ("alice", "boss"),
+            ("ghost", "boss"),  # an account missing from the store
+        ):
+            with self.subTest(by=by, target=target):
+                self.assertEqual(self.demote(target, by=by), {
+                    "status": "error", "command": "demote", "message": "Superadmin only",
+                })
+        self.assertIn("Login required", self.demote("boss", by=None)["message"])
+        # A stray flag on a regular admin is not "true", so it grants nothing.
+        self.server.users.users["boss"]["protected"] = "true"
+        self.assertEqual(self.demote("chief", by="boss")["message"], "Superadmin only")
+        for name in ("root", "boss", "chief"):
+            self.assertEqual(self.server.users.role_of(name), ROLE_ADMIN)
+
+    def test_demote_refuses_a_bad_target(self):
+        self.add_superadmin()
+        self.add_user("bob")
+        before = json.dumps(self.server.users.users)
+        for target, message in (
+            ("nobody", "No such user"),
+            ("ROOT", "No such user"),  # usernames are case-sensitive
+            (None, "No such user"),
+            (["bob"], "No such user"),
+            ({"bob": 1}, "No such user"),
+            ("bob", "bob is not an admin"),
+            ("root", "The superadmin can't be demoted"),  # even by themselves
+        ):
+            with self.subTest(target=target):
+                self.assertEqual(self.demote(target), {
+                    "status": "error", "command": "demote", "message": message,
+                })
+        no_args = self.handle({"command": "demote"}, user="root")
+        self.assertEqual(no_args["message"], "No such user")
+        self.assertEqual(json.dumps(self.server.users.users), before)
+
+    def test_failed_save_leaves_the_admin_in_place(self):
+        self.add_superadmin()
+        self.add_user("boss", ROLE_ADMIN)
+        self.break_saves()
+        with self.assertLogs("server", level="WARNING"):
+            response = self.demote("boss")
+        self.assertIn("could not save", response["message"])
+        self.assertEqual(self.handle({"command": "users"}, user="boss")["status"], "ok")
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
-        self.add_user("root", ROLE_ADMIN)
+        self.add_user("boss", ROLE_ADMIN)
+        self.add_superadmin()
         everyone = {"register", "login", "help"}
         users = everyone | {"logout", "uptime", "info"}
         admins = users | {"stop", "users", "promote"}
-        for user, expected in ((None, everyone), ("alice", users), ("root", admins)):
+        superadmin = admins | {"demote"}
+        for user, expected in (
+            (None, everyone), ("alice", users), ("boss", admins), ("root", superadmin),
+        ):
             with self.subTest(user=user):
                 self.assertEqual(set(self.handle({"command": "help"}, user=user)["data"]), expected)
 
@@ -1055,6 +1130,17 @@ class ServerTest(unittest.TestCase):
         self.connect()
         self.login("bob")
         self.assertEqual(self.request("users")["status"], "ok")
+
+    def test_demote_over_the_network(self):
+        self.server.users.create_user("chief", "secret123", role=ROLE_ADMIN, protected=True)
+        self.server.users.create_user("boss", "secret123", role=ROLE_ADMIN)
+        self.login("chief")
+        self.assertIn("demote", self.request("help")["data"])
+        self.assertEqual(self.request("demote", {"username": "boss"})["status"], "ok")
+        self.disconnect()
+        self.connect()
+        self.login("boss")
+        self.assertEqual(self.request("users")["message"], "Admin only")
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

@@ -205,5 +205,62 @@ class PromoteTest(unittest.TestCase):
         self.assertEqual(self.store.role_of("bob"), ROLE_USER)
 
 
+class DemoteTest(unittest.TestCase):
+    """What ``demote`` writes to the file; who may call it is tested in ``test_server``."""
+
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "users.json")
+        self.store = UserStore(self.path, iterations=1_000)
+        self.store.create_user("root", "secret123", role=ROLE_ADMIN, protected=True)
+        self.store.create_user("bob", "secret123", role=ROLE_ADMIN)
+
+    def test_demotion_is_saved_and_changes_only_the_role(self):
+        before = dict(self.store.users["bob"])
+        self.store.demote("bob")
+        saved = UserStore(self.path, iterations=1_000)  # as the next start loads it
+        self.assertEqual(saved.users["bob"], {**before, "role": ROLE_USER})
+        self.assertTrue(saved.verify_password("bob", "secret123"))
+
+    def test_stray_protected_value_is_dropped(self):
+        # Only true marks the superadmin; anything else is noise a user record doesn't need.
+        self.store.users["bob"]["protected"] = "true"
+        self.store.demote("bob")
+        self.assertNotIn("protected", self.store.users["bob"])
+        self.assertEqual(self.store.role_of("bob"), ROLE_USER)
+
+    def test_superadmin_is_not_demoted(self):
+        with self.assertRaisesRegex(ValueError, "The superadmin can't be demoted"):
+            self.store.demote("root")
+        self.assertTrue(self.store.is_protected("root"))
+
+    def test_only_an_admin_is_demoted(self):
+        self.store.create_user("carol", "secret123")
+        for role in (ROLE_USER, "Admin", "superadmin", "", None):
+            with self.subTest(role=role):
+                self.store.users["carol"]["role"] = role
+                with self.assertRaisesRegex(ValueError, "carol is not an admin"):
+                    self.store.demote("carol")
+                self.assertEqual(self.store.role_of("carol"), role)
+        del self.store.users["carol"]["role"]  # a file from before step 13: a user
+        with self.assertRaisesRegex(ValueError, "carol is not an admin"):
+            self.store.demote("carol")
+
+    def test_unknown_name_is_refused(self):
+        for name in ("nobody", "BOB", None, ["bob"], {"bob": 1}):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "No such user"):
+                    self.store.demote(name)
+
+    def test_failed_save_is_undone(self):
+        self.store.users["bob"]["protected"] = False  # the undo must bring this back too
+        before = dict(self.store.users["bob"])
+        os.mkdir(self.path + ".tmp")  # every save fails
+        with self.assertRaises(StorageError):
+            self.store.demote("bob")
+        self.assertEqual(self.store.users["bob"], before)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -216,7 +216,8 @@ Branch `feat/user-management`.
 
 - **Do:** only the protected admin may demote, and the target must be an admin that isn't
   protected.
-- **Error paths:** a non-superadmin admin gets "Only the superadmin can demote admins";
+- **Error paths:** a non-superadmin admin gets "Superadmin only" (decided when the task
+  was briefed: refusals follow the access level, like "Admin only", not the command);
   demoting the superadmin or a user fails with an error.
 - **Test:** the superadmin demotes an admin, who can no longer run `stop`; another admin
   can't demote; nobody can demote the superadmin.

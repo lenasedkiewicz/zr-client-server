@@ -1,8 +1,8 @@
 """TCP server with user accounts that answers commands with JSON.
 
 Every command has an access level: ``public`` (help, register, login), ``user`` (any
-logged-in account) or ``admin``. A new connection starts logged out, so only the public
-commands work until the client logs in.
+logged-in account), ``admin`` or ``superadmin`` (the protected first admin). A new
+connection starts logged out, so only the public commands work until the client logs in.
 
 Every connection is wrapped in TLS; the server refuses to start without a certificate.
 """
@@ -41,10 +41,11 @@ logger = logging.getLogger(__name__)
 # handler would print warnings to stderr in anything that imports it (the tests).
 logger.addHandler(logging.NullHandler())
 
-# Who may run a command. Only these three grant anything: any other value denies.
+# Who may run a command. Only these four grant anything: any other value denies.
 ACCESS_PUBLIC = "public"  # anyone, logged in or not
 ACCESS_USER = "user"  # any logged-in account
 ACCESS_ADMIN = "admin"  # a logged-in account whose stored role is admin
+ACCESS_SUPERADMIN = "superadmin"  # the admin whose "protected" is true (UserStore.is_protected)
 
 OPENSSL_COMMAND = (
     'MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes '
@@ -130,6 +131,11 @@ class Server:
                 ACCESS_ADMIN,
             ),
             "promote": (self.cmd_promote, "Makes a user an admin: promote <username>", ACCESS_ADMIN),
+            "demote": (
+                self.cmd_demote,
+                "Makes an admin a regular user: demote <username>",
+                ACCESS_SUPERADMIN,
+            ),
         }
 
     def may_run(self, level, session):
@@ -149,6 +155,8 @@ class Server:
             return True
         if level == ACCESS_ADMIN:
             return self.users.role_of(user) == ROLE_ADMIN
+        if level == ACCESS_SUPERADMIN:
+            return self.users.is_protected(user)
         return False
 
     def cmd_uptime(self, args, session):
@@ -208,6 +216,11 @@ class Server:
         self.users.promote(username)
         return {"message": f"{username} is now an admin"}
 
+    def cmd_demote(self, args, session):
+        username = args.get("username")
+        self.users.demote(username)
+        return {"message": f"{username} is now a regular user"}
+
     def cmd_stop(self, args, session):
         self.running = False
         return {"message": "Server stopping"}
@@ -232,6 +245,8 @@ class Server:
                 message = "Login required: use 'login <username>' or 'register <username>'"
             elif level == ACCESS_ADMIN:
                 message = "Admin only"
+            elif level == ACCESS_SUPERADMIN:
+                message = "Superadmin only"
             else:
                 message = "Permission denied"  # an unknown level: refused, and not "admin only"
             return {"status": "error", "command": name, "message": message}

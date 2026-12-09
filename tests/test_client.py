@@ -61,12 +61,13 @@ class BuildRequestTest(unittest.TestCase):
             request = client.build_request(line)
         return request, output.getvalue()
 
-    def test_promote_sends_the_username_as_an_argument(self):
-        for line in ("promote bob", "  PROMOTE   bob "):
-            with self.subTest(line=line):
-                request, output = self.build(line)
-                self.assertEqual(request, {"command": "promote", "args": {"username": "bob"}})
-                self.assertEqual(output, "")
+    def test_role_commands_send_the_username_as_an_argument(self):
+        for command in ("promote", "demote"):
+            for line in (f"{command} bob", f"  {command.upper()}   bob "):
+                with self.subTest(line=line):
+                    request, output = self.build(line)
+                    self.assertEqual(request, {"command": command, "args": {"username": "bob"}})
+                    self.assertEqual(output, "")
         self.getpass.assert_not_called()  # only register and login need a password
 
     def test_username_keeps_its_case(self):
@@ -82,7 +83,7 @@ class BuildRequestTest(unittest.TestCase):
                 })
 
     def test_wrong_number_of_arguments_sends_nothing(self):
-        for command in ("register", "login", "promote"):
+        for command in ("register", "login", "promote", "demote"):
             for line in (command, f"{command} bob carol"):
                 with self.subTest(line=line):
                     request, output = self.build(line)

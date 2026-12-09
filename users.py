@@ -270,6 +270,25 @@ class UserStore:
         kept = {field: value for field, value in record.items() if field != "protected"}
         self._replace_record(username, {**kept, "role": ROLE_ADMIN})
 
+    def demote(self, username):
+        """Make the admin ``username`` a regular user.
+
+        Raises ``ValueError`` with a user-facing message if there is no such account, it
+        isn't an admin, or it is the superadmin (nobody may demote that one, itself included),
+        and ``StorageError`` if the file can't be written; the record is then left as it was.
+        The caller checks who may demote.
+        """
+        record = self.users.get(username) if isinstance(username, str) else None
+        if record is None:
+            raise ValueError("No such user")
+        if self.is_protected(username):
+            raise ValueError("The superadmin can't be demoted")
+        if record.get("role") != ROLE_ADMIN:  # a user, no role, or a hand-edited one
+            raise ValueError(f"{username} is not an admin")
+        # Any "protected" left here isn't true (that is the superadmin): drop it as noise.
+        kept = {field: value for field, value in record.items() if field != "protected"}
+        self._replace_record(username, {**kept, "role": ROLE_USER})
+
     def list_accounts(self):
         """Return ``{"username", "role", "protected"}`` for each account, in file order.
 

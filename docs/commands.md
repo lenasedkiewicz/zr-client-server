@@ -1283,6 +1283,8 @@ PowerShell: `Get-Content <file> -TotalCount N` / `-Tail N`. For piped output, us
 - `-o`: print only the part of each line that matched, not the whole line. Combined with
   `-E`, it cuts one field out of noisy output: `grep -a -oE "^ERROR: [a-z_]+"` keeps
   `ERROR: test_name` from unittest's longer failure headers (032).
+- `-l`: print only the names of the files that match, once each, not the lines. With a glob it
+  picks out which of several saved runs failed: `grep -l "errors=" run*.txt` (049).
 
 Example: `python -m unittest discover tests 2>&1 | grep -E "^(Ran|OK|FAIL|ERROR)"`.
 `2>&1` sends stderr, where unittest prints its summary, into the pipe.
@@ -1295,7 +1297,7 @@ In a basic (non `-E`) pattern, `\|` means "or" and `\b` is a word boundary:
 `grep -n "\bENCODING\b\|\bjson\b" server.py` finds `json` but not `json_file`. Useful to check
 whether an import is still used.
 
-*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032*
+*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049*
 
 ### cmp -s: are two files identical?
 
@@ -1348,10 +1350,17 @@ default "print every line", and `p` prints the selected range.
 
 Example: `sed -n 1,80p tests/test_server.py`
 
-PowerShell: `Get-Content tests/test_server.py | Select-Object -First 80`
-(or `-Skip 9 -First 11` for lines 10–20).
+`<from>,+<n>` (GNU sed, so Git Bash and Linux, not macOS) ends the range `n` lines after
+`from`. With a line number from `grep -n`, it prints a function wherever it has moved to:
+`sed -n "$(grep -n 'def add_user' tests/test_server.py | cut -d: -f1),+12p" tests/test_server.py`
+(see [cut](#cut-keep-part-of-each-line) and `$( … )` under
+[git merge-tree](#git-merge-tree-preview-a-merge-without-touching-files)).
 
-*First used in 003*
+PowerShell: `Get-Content tests/test_server.py | Select-Object -First 80`
+(or `-Skip 9 -First 11` for lines 10–20). For the `grep` form:
+`Select-String 'def add_user' tests/test_server.py -Context 0,12`.
+
+*First used in 003; `,+<n>` added in 049*
 
 ### nl: number lines
 
@@ -1397,11 +1406,15 @@ characters).
 `cut -c<from>-<to>`. Keeps only the given character columns of each line; here, to shorten
 long output.
 
+- `-d<char> -f<n>`: split each line at `<char>` and keep field `n` (counted from 1).
+  `grep -n` prints `line:text`, so `-d: -f1` keeps the line number.
+
 Example: `grep -n "TCP on" README.md | cat -A | cut -c1-140`
 
-PowerShell: `… | ForEach-Object { $_.Substring(0, [Math]::Min(140, $_.Length)) }`.
+PowerShell: `… | ForEach-Object { $_.Substring(0, [Math]::Min(140, $_.Length)) }`; for a
+field, `($_ -split ':')[0]`, or `(Select-String … ).LineNumber` directly.
 
-*First used in 003*
+*First used in 003; `-d -f` added in 049*
 
 ### xargs: turn input lines into arguments
 
@@ -1410,13 +1423,16 @@ arguments, for a command that takes arguments rather than reading stdin (here `t
 
 - `-0`: names are separated by NUL bytes, from `git ls-files -z` or `find -print0`, so
   spaces in a name are safe.
+- `-r` (GNU): don't run the command at all when the input is empty. Without it, `xargs` runs
+  it once with no arguments, and `grep` would then wait for stdin. Example (049): show the
+  first failed run, if any: `grep -l "errors=" run*.txt | head -1 | xargs -r grep -A30 "^ERROR:"`.
 
 Example: `git ls-files -z | xargs -0 tar -cf -` (see
 [git ls-files](#git-ls-files-list-tracked-files)).
 
 PowerShell: pass the list as an argument instead: `tar -cf $S\copy.tar (git ls-files)`.
 
-*First used in 028*
+*First used in 028; `-r` added in 049*
 
 ### diff <(…) <(…): compare two commands' output
 
