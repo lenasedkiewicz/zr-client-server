@@ -570,6 +570,16 @@ One fix per commit, test first.
   object, so the later `isinstance(record, dict)` checks and the test for one are gone.
   Commit: `refactor: drop record checks that loading already guarantees`.
 
+## Step 21 — fixes from the batch 2 pre-review
+`pre-review` on `feat/user-management` (promote, demote, remove), 2026-12-09. The code was
+clean; three doc passages and one test name had drifted.
+
+- **Docs drift:** the README's security table still listed three access levels, and its
+  "First use" section promised `demote` as a later step after it had shipped; the plan's
+  "Commands" section listed three levels too. A test named "lists all commands" no longer
+  did: a regular admin doesn't see `demote`.
+  Commit: `docs: fix drift found by the batch 2 pre-review`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.

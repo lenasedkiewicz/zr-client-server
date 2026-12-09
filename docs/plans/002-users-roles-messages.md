@@ -77,7 +77,8 @@ Made by the owner on 2026-12-01, before any code.
 ## Commands
 
 Access levels replace today's `requires_login` flag: **public** (no login), **user** (any
-logged-in account) and **admin**.
+logged-in account), **admin**, and **superadmin** (the protected first admin, added for
+`demote` in task 2.2).
 
 | Command | Access | What it does |
 |---|---|---|

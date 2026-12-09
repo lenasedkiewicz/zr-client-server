@@ -111,11 +111,12 @@ Repeat password:
 Admin created: root
 ```
 
-This first admin is the **superadmin**: its record has `"protected": true`, and later
-steps let it demote other admins while nobody can demote or remove it. A `users.json` from
-before this flag existed is upgraded on the next start: the server marks its admin and says
-so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited file has several
-admins and none is protected, the first one in the file is marked, with a warning.
+This first admin is the **superadmin**: its record has `"protected": true`. It is the only
+account that can `demote` other admins, and nothing in the app can demote or remove it. A
+`users.json` from before this flag existed is upgraded on the next start: the server marks
+its admin and says so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited
+file has several admins and none is protected, the first one in the file is marked, with a
+warning.
 
 Later starts skip this. Create the admin with the server stopped: the server reads
 `users.json` only when it starts, and its next save would overwrite changes made meanwhile.
@@ -288,7 +289,7 @@ Most values live in `config.py`, under the names given here.
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
-| Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
+| Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
 | A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |

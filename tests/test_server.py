@@ -924,8 +924,8 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(set(response["data"]), {"register", "login", "logout", "uptime", "info", "help"})
 
-    def test_help_for_an_admin_lists_all_commands(self):
-        self.login_as_admin()
+    def test_help_for_an_admin_lists_admin_commands(self):
+        self.login_as_admin()  # a regular admin: demote is superadmin-only, so it isn't listed
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
