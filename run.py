@@ -11,7 +11,16 @@ import time
 
 from admin_setup import BROKEN_FILE_HINT, SAVE_FAILED_HINT, ensure_admin
 from client import check_response, make_client_context
-from config import EXIT_INTERRUPTED, EXIT_LAUNCHER_FAILED, HOST, PORT, TLS_CERT_FILE, USERS_FILE
+from config import (
+    EXIT_INTERRUPTED,
+    EXIT_LAUNCHER_FAILED,
+    HOST,
+    MESSAGES_FILE,
+    PORT,
+    TLS_CERT_FILE,
+    USERS_FILE,
+)
+from messages import BROKEN_MESSAGES_HINT, MessageStore, MessagesFileError
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from users import StorageError, UserStore, UsersFileError
 
@@ -167,6 +176,15 @@ def stop_background_server(process):
 
 def start_server():
     """Start a server; return its process if it runs in the background, else ``None``."""
+    # Checked here, and before the admin prompt, so a broken file is reported in this terminal
+    # before anyone types a password: the server would refuse it in a new window, which
+    # closes before it can be read.
+    try:
+        MessageStore(os.path.join(BASE_DIR, MESSAGES_FILE))
+    except MessagesFileError as error:
+        print(error)
+        print(BROKEN_MESSAGES_HINT)
+        sys.exit(EXIT_LAUNCHER_FAILED)
     # Ask here, in the user's terminal: a prompt in the new server window would
     # outlast the startup timeout below.
     try:

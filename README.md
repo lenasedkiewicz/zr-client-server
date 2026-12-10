@@ -92,7 +92,7 @@ codes are the launcher's own, from before the client starts:
 
 | Code | Meaning |
 |------|---------|
-| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
+| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, a `messages.json` it can't read or use, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
 | 130 | Ctrl+C anywhere outside the client: at the admin prompt, while checking or starting the server, or while stopping it. A background server is stopped first |
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
@@ -261,6 +261,21 @@ are cleared when the server restarts.
 
 Passwords travel inside the TLS connection, so a packet capture sees only ciphertext.
 
+## Private messages
+
+Messages are kept in `messages.json` (git-ignored) next to the server, apart from
+`users.json`: saving a message never rewrites the file with the password hashes. Like
+`users.json`, it is created readable only by its owner on Linux and macOS, written
+atomically, and read only when the server starts. Each user who has received something has
+an inbox there: the unread messages, the read ones with their numbers, and the next number
+to hand out. The commands that send and read messages are still being built (Step 19 in
+`PLAN.md`).
+
+A `messages.json` the server can't use (not readable, not JSON, or with an inbox that isn't
+valid) stops the start-up with a message naming the file and the first bad inbox, and
+`python run.py` checks it before the admin prompt. Fix or restore the file, or move it away
+to start with no messages.
+
 ## Security assumptions
 
 This is the server's threat model: who it trusts, what it protects, and the gaps it knowingly
@@ -287,6 +302,7 @@ Most values live in `config.py`, under the names given here.
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py`, `storage.py` |
+| The messages file | Apart from the hashes, created owner-only (`MESSAGES_FILE_MODE`) on Linux and macOS, and git-ignored (`messages.json*`) | `messages.py`, `storage.py`, `.gitignore` |
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
@@ -343,6 +359,7 @@ zr-client-server/
 ├── protocol.py    # send/receive JSON message helpers
 ├── users.py       # user accounts with salted password hashes
 ├── throttle.py    # temporary lockout after failed logins
+├── messages.py    # private messages: each user's unread and read messages
 ├── storage.py     # the atomic, owner-only JSON write the stores share
 ├── admin_setup.py # creates the first admin (the protected superadmin) on first start
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
@@ -350,6 +367,7 @@ zr-client-server/
 │   ├── certs/         # test-only certificates (never use them elsewhere)
 │   ├── test_admin_setup.py
 │   ├── test_client.py
+│   ├── test_messages.py  # the messages.json store: broken files, a restart
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py

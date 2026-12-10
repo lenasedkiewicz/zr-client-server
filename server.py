@@ -33,6 +33,7 @@ from config import (
     TLS_KEY_FILE,
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
+from messages import BROKEN_MESSAGES_HINT, MessageStore, MessagesFileError
 from throttle import LoginThrottle
 from users import StorageError, UserExistsError, UserStore, UsersFileError
 
@@ -73,6 +74,7 @@ class Server:
         host=HOST,
         port=PORT,
         users=None,
+        messages=None,
         tls_context=None,
         login_throttle=None,
         max_message_size=MAX_MESSAGE_SIZE,
@@ -86,6 +88,7 @@ class Server:
         self.max_message_size = max_message_size
         self.idle_timeout = idle_timeout
         self.users = users if users is not None else UserStore()
+        self.messages = messages if messages is not None else MessageStore()
         self.login_throttle = login_throttle if login_throttle is not None else LoginThrottle()
         # Built before binding, so a missing certificate never leaves a socket open.
         self.tls_context = tls_context if tls_context is not None else make_server_context()
@@ -459,8 +462,8 @@ def main():
               "in the project folder:")
         print(f"  {OPENSSL_COMMAND}")
         sys.exit(1)
-    # Loaded before binding, and in its own try: an unreadable users file is an OSError too,
-    # which the bind error handling below would report as a port problem.
+    # Loaded before binding, each in its own try: an unreadable users or messages file is an
+    # OSError too, which the bind error handling below would report as a port problem.
     try:
         users = UserStore()
     except UsersFileError as error:
@@ -468,7 +471,15 @@ def main():
         print(BROKEN_FILE_HINT)
         sys.exit(1)
     try:
-        server = Server(host=HOST, port=PORT, users=users, tls_context=tls_context)
+        messages = MessageStore()
+    except MessagesFileError as error:
+        print(error)
+        print(BROKEN_MESSAGES_HINT)
+        sys.exit(1)
+    try:
+        server = Server(
+            host=HOST, port=PORT, users=users, messages=messages, tls_context=tls_context
+        )
     except OSError as error:
         # bind() failed. Compare the error code, not the text: the OS message is localised
         # (and 10048 on Windows is errno.EADDRINUSE there, so one check covers both systems).

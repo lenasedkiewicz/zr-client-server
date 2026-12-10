@@ -1304,6 +1304,9 @@ PowerShell: `Get-Content <file> -TotalCount N` / `-Tail N`. For piped output, us
   `ERROR: test_name` from unittest's longer failure headers (032).
 - `-l`: print only the names of the files that match, once each, not the lines. With a glob it
   picks out which of several saved runs failed: `grep -l "errors=" run*.txt` (049).
+- `--`: the end of the options. Everything after it is the pattern or a file, so a pattern
+  that starts with `-` works: `grep -c -- "--stat" docs/commands.md` (052). Without `--`,
+  grep would read `--stat` as an unknown option. Most Unix tools accept `--` the same way.
 
 Example: `python -m unittest discover tests 2>&1 | grep -E "^(Ran|OK|FAIL|ERROR)"`.
 `2>&1` sends stderr, where unittest prints its summary, into the pipe.
@@ -1316,7 +1319,7 @@ In a basic (non `-E`) pattern, `\|` means "or" and `\b` is a word boundary:
 `grep -n "\bENCODING\b\|\bjson\b" server.py` finds `json` but not `json_file`. Useful to check
 whether an import is still used.
 
-*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049*
+*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049; `--` added in 052*
 
 ### cmp -s: are two files identical?
 
@@ -1529,9 +1532,13 @@ Piping it into a program types those lines into its stdin.
 Example: `printf 'help\n' | python client.py`. The client reads `help`, then EOF, and
 exits.
 
+`%s` in the format is replaced by the next argument, and unlike `echo`, no line break is
+added unless the format has `\n`. So `printf '%s: ' "$k"; grep -c -- "$k" file` prints
+`<pattern>: <count>` on one line (052).
+
 PowerShell: `"help" | python client.py`.
 
-*First used in 003*
+*First used in 003; `%s` added in 052*
 
 ### background process: run without waiting
 

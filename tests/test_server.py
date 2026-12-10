@@ -31,6 +31,7 @@ from config import (
     SERVER_VERSION,
     USERS_FILE_MODE,
 )
+from messages import MessagesFileError
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
@@ -642,19 +643,22 @@ class PortExclusivityTest(unittest.TestCase):
 class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
-    def run_main(self, make_context=None, admin_error=None, users_error=None):
+    def run_main(self, make_context=None, admin_error=None, users_error=None,
+                 messages_error=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
-        certificate's context, because ``server.crt`` is not in CI. ``admin_error`` and
-        ``users_error``, if given, are raised by the stand-ins for ``ensure_admin`` and
-        ``UserStore``.
+        certificate's context, because ``server.crt`` is not in CI. ``admin_error``,
+        ``users_error`` and ``messages_error``, if given, are raised by the stand-ins for
+        ``ensure_admin``, ``UserStore`` and ``MessageStore``.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
         output = io.StringIO()
-        # main() would read the real users.json and ask for an admin; neither is under test.
+        # main() would read the real users.json and messages.json and ask for an admin; none
+        # of that is under test.
         with mock.patch("server.UserStore", side_effect=users_error), \
+                mock.patch("server.MessageStore", side_effect=messages_error), \
                 mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
@@ -674,6 +678,14 @@ class ServerMainTest(unittest.TestCase):
         output = self.run_main(users_error=error)
         self.assertIn("account 'bob' is not a valid record", output)
         self.assertIn("Fix or restore users.json", output)
+
+    def test_broken_messages_file_gives_a_message(self):
+        error = MessagesFileError("messages.json: inbox 'alice' is not a valid inbox")
+        with mock.patch("server.Server") as server_class:
+            output = self.run_main(messages_error=error)
+        self.assertIn("inbox 'alice' is not a valid inbox", output)
+        self.assertIn("Fix or restore messages.json", output)
+        server_class.assert_not_called()  # refused before the port is bound
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.

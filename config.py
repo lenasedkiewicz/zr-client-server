@@ -34,6 +34,10 @@ LOGIN_LOCKOUT_SECONDS = 60
 # client refuses it. 200 entries of the longest usernames are about 17 KB (checked by a test).
 MAX_LISTED_USERS = 200
 
+# Private messages, kept apart from users.json so a messaging bug can't damage the accounts.
+MESSAGES_FILE = "messages.json"
+MESSAGES_FILE_MODE = USERS_FILE_MODE  # owner-only too: the messages are private
+
 # TLS (create the pair once with openssl - see README "Setup")
 TLS_CERT_FILE = "server.crt"
 TLS_KEY_FILE = "server.key"
