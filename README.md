@@ -286,12 +286,12 @@ Most values live in `config.py`, under the names given here.
 |------|-----|-------|
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
-| The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
+| The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py`, `storage.py` |
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
-| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `storage.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
@@ -343,6 +343,7 @@ zr-client-server/
 ├── protocol.py    # send/receive JSON message helpers
 ├── users.py       # user accounts with salted password hashes
 ├── throttle.py    # temporary lockout after failed logins
+├── storage.py     # the atomic, owner-only JSON write the stores share
 ├── admin_setup.py # creates the first admin (the protected superadmin) on first start
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
 ├── tests/
@@ -352,7 +353,8 @@ zr-client-server/
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
-│   └── test_users.py  # the users.json store: broken files, failed saves, promote, demote, remove
+│   ├── test_storage.py  # the atomic write: a failed save leaves no temporary file
+│   └── test_users.py  # the users.json store: broken files, promote, demote, remove
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

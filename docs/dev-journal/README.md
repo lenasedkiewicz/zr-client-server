@@ -59,3 +59,4 @@ Steps 1–7 of `PLAN.md` were built before the journal started and have no entri
 - 048 · 2026-12-08 · [Let admins promote a user to admin](048-promote-a-user.md): validate on the side that enforces; granting power wakes up old data; build a new value, then swap it in
 - 049 · 2026-12-09 · [Let the superadmin demote an admin](049-demote-an-admin.md): least privilege applies to admins too; a finer rule is a new access level, not an if in the handler; refusals follow the level
 - 050 · 2026-12-09 · [Let admins remove user accounts](050-remove-a-user.md): deleting an identity means deleting everything keyed by it; a freed name inherits leftovers; undo by swapping the old dict back, since a re-added key moves to the end
+- 051 · 2026-12-10 · [Share the atomic JSON write between stores](051-shared-atomic-write.md): extract at two when the copies are a security guarantee; a refactor is its own commit; mock where the name is looked up

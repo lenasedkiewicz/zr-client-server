@@ -33,6 +33,7 @@ zr-client-server/
 ├── protocol.py    # send_message / receive_message helpers (shared by both sides)
 ├── users.py       # UserStore: accounts with salted PBKDF2 hashes in users.json (steps 8–9, 11)
 ├── throttle.py    # LoginThrottle: temporary lockout after failed logins (step 12)
+├── storage.py     # write_json_atomic + StorageError, shared by the stores (step 19, task 3.1)
 ├── admin_setup.py # ensure_admin: first admin on first start (step 13), protected (step 19)
 ├── .github/workflows/tests.yml  # CI: tests on Linux + Windows (step 17)
 ├── tests/
@@ -42,7 +43,8 @@ zr-client-server/
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
-│   └── test_users.py    # the users.json store: broken files, failed saves, promote, demote, remove (steps 19-20)
+│   ├── test_storage.py  # the atomic write: failed saves leave no temporary file (step 19, task 3.1)
+│   └── test_users.py    # the users.json store: broken files, promote, demote, remove (steps 19-20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore

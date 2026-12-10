@@ -1123,9 +1123,11 @@ Example (030: did a test run write to `users.json`?):
 `ls -l --time-style=full-iso users.json` → size 2 (`{}`), last changed 2026-10-08, so no.
 
 PowerShell: `Get-ChildItem` (`-Recurse` for `-R`). For one file's size and time:
-`Get-Item users.json | Select-Object Length, LastWriteTime`.
+`Get-Item users.json | Select-Object Length, LastWriteTime`. `Get-ChildItem -Name` prints
+only the names, one per line, like plain `ls` (051: `Get-ChildItem docs\dev-journal -Name`
+to find the next free entry number).
 
-*First used in 001; `-l`, `--time-style` added in 030*
+*First used in 001; `-l`, `--time-style` added in 030; `Get-ChildItem -Name` added in 051*
 
 ### cd / VAR=value: change directory, set a shell variable
 
