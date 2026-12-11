@@ -360,6 +360,7 @@ Example: `git add users.py server.py docs/dev-journal/001-register-user-accounts
 
 - `-F -`: read the commit message from stdin (used with a heredoc for multi-line messages).
 - `-m "<msg>"`: give the message inline (one paragraph per `-m`).
+- `-q`: quiet; don't print the summary of changed files (052).
 
 PowerShell: `git commit -m @'<multi-line message>'@`, with the closing `'@` at column 0.
 
@@ -1307,6 +1308,10 @@ PowerShell: `Get-Content <file> -TotalCount N` / `-Tail N`. For piped output, us
 - `--`: the end of the options. Everything after it is the pattern or a file, so a pattern
   that starts with `-` works: `grep -c -- "--stat" docs/commands.md` (052). Without `--`,
   grep would read `--stat` as an unknown option. Most Unix tools accept `--` the same way.
+- `-q`: print nothing, only set the exit code (0 = found). For conditions:
+  `if grep -q "^ERROR:" run.txt; then …; fi` (053).
+- `-h`: leave out the file name in front of each line when searching several files, so equal
+  lines from different files can be counted with `sort | uniq -c` (053).
 
 Example: `python -m unittest discover tests 2>&1 | grep -E "^(Ran|OK|FAIL|ERROR)"`.
 `2>&1` sends stderr, where unittest prints its summary, into the pipe.
@@ -1319,7 +1324,7 @@ In a basic (non `-E`) pattern, `\|` means "or" and `\b` is a word boundary:
 `grep -n "\bENCODING\b\|\bjson\b" server.py` finds `json` but not `json_file`. Useful to check
 whether an import is still used.
 
-*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049; `--` added in 052*
+*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049; `--` added in 052; `-q`, `-h` added in 053*
 
 ### cmp -s: are two files identical?
 
@@ -1524,6 +1529,22 @@ with `/` (e.g. `/grant`) get rewritten into paths unless you set
 
 *First used in 036*
 
+### Get-WinEvent: read the Windows event log
+
+`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='<source>'; StartTime=<date>}`.
+PowerShell only. Lists events, newest first.
+
+- `-FilterHashtable @{…}`: which log, which source and since when. `(Get-Date).AddHours(-2)`
+  is two hours ago.
+- `-MaxEvents N`: at most N events.
+- `| Select-Object TimeCreated, Id, ProviderName`: keep only these columns.
+
+Example (053): did the computer sleep during a slow test run?
+`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Power-Troubleshooter'; StartTime=(Get-Date).AddHours(-2)}`.
+Event 1 from that source means "woke up from sleep".
+
+*First used in 053*
+
 ### printf: print text with escapes
 
 `printf '<format>'`. Like `echo`, but `\n` reliably means a line break on every shell.
@@ -1548,9 +1569,13 @@ it with a command it understands (here `stop`), or `kill <pid>`.
 
 Example: `(python -u server.py > "$TEMP/srv.log" 2>&1 &)`
 
+Without the parentheses, the job still belongs to the shell, and `wait` pauses until every
+such job has ended. Example (053), six test runs at once to imitate a busy machine:
+`for n in 1 2 3 4 5 6; do python -m unittest discover tests > "run$n.txt" 2>&1 & done; wait`
+
 PowerShell: `Start-Process python -ArgumentList '-u','server.py' -NoNewWindow -RedirectStandardOutput "$env:TEMP\srv.log"`.
 
-*First used in 003*
+*First used in 003; `wait` added in 053*
 
 ### for loop / sleep: retry and wait
 

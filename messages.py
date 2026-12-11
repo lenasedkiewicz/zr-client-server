@@ -13,6 +13,10 @@ from storage import write_json_atomic
 BROKEN_MESSAGES_HINT = (
     f"Fix or restore {MESSAGES_FILE}, or move it away to start with no messages."
 )
+# Printed by server.py under a StorageError from the start-up clean-up, which then exits.
+MESSAGES_SAVE_FAILED_HINT = (
+    f"Check that the server may write {MESSAGES_FILE} and the folder it is in, then start again."
+)
 
 # What every message has; a read message has a "number" as well.
 MESSAGE_FIELDS = ("from", "sent", "text")
@@ -70,6 +74,9 @@ class MessageStore:
         # Flat, so no part of the file can be too deep for _save (see users.py).
         if any(isinstance(value, (dict, list)) for value in message.values()):
             return False
+        # Set by forget_user. Only true is written, so any other value means a bad file.
+        if "sender_removed" in message and message["sender_removed"] is not True:
+            return False
         return all(isinstance(message.get(field), str) for field in MESSAGE_FIELDS)
 
     @classmethod
@@ -94,6 +101,52 @@ class MessageStore:
         if any(type(number) is not int or not 1 <= number < next_number for number in numbers):
             return False
         return len(set(numbers)) == len(numbers)
+
+    def forget_user(self, username):
+        """Drop everything kept under the removed account ``username``; save if anything changed.
+
+        Its inbox goes, and the messages it sent stay with their readers, marked
+        ``"sender_removed": true``: once someone registers the name again, they must not look
+        as if the new owner wrote them. Raises ``StorageError`` if the file can't be written.
+        Unlike the users store, memory is then **not** put back: the account is already gone,
+        so the old inbox would wait for whoever takes the name next. The next save that works
+        writes the file without it.
+        """
+        self._forget({username})
+
+    def drop_orphans(self, usernames):
+        """Forget every name that has data here but no account in ``usernames``; return them.
+
+        For the start-up: ``remove`` saves ``users.json`` first, so a crash before the second
+        save leaves the removed account's inbox, and the senders unmarked. Returns the names
+        sorted, ``[]`` (and no write) when there was nothing to do. Raises ``StorageError``
+        like ``forget_user``.
+        """
+        gone = {owner for owner in self.inboxes if owner not in usernames}
+        for message in self._all_messages():
+            if message["from"] not in usernames and message.get("sender_removed") is not True:
+                gone.add(message["from"])
+        self._forget(gone)
+        return sorted(gone)
+
+    def _all_messages(self):
+        """Yield every message in every inbox, unread and read."""
+        for inbox in self.inboxes.values():
+            yield from inbox["unread"]
+            yield from inbox["read"]
+
+    def _forget(self, gone):
+        """Drop the inboxes of the names in ``gone`` and mark what they sent; save if changed."""
+        changed = False
+        for username in gone:
+            if self.inboxes.pop(username, None) is not None:
+                changed = True
+        for message in self._all_messages():
+            if message["from"] in gone and message.get("sender_removed") is not True:
+                message["sender_removed"] = True
+                changed = True
+        if changed:
+            self._save()
 
     def _save(self):
         """Write ``self.inboxes`` to the file; raise ``StorageError`` if that fails.

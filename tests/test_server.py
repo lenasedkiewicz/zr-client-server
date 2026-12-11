@@ -31,7 +31,7 @@ from config import (
     SERVER_VERSION,
     USERS_FILE_MODE,
 )
-from messages import MessagesFileError
+from messages import MessageStore, MessagesFileError
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
@@ -89,7 +89,9 @@ class HandleRequestTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        self.server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        self.server = Server(port=0, users=users, messages=messages,
+                             tls_context=make_server_context(TEST_CERT, TEST_KEY))
         # The constructor binds a socket even though nothing listens or connects here.
         self.addCleanup(self.server.close)
 
@@ -476,6 +478,35 @@ class HandleRequestTest(unittest.TestCase):
         with open(self.server.users.path, encoding=ENCODING) as f:
             self.assertEqual(list(json.load(f)), ["root"])
 
+    def test_remove_takes_the_messages_with_the_account(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.add_user("alice")
+        sent = {"from": "bob", "sent": "2026-12-01T10:15:00", "text": "Hi!"}
+        self.server.messages.inboxes.update({
+            "bob": {"next_number": 1, "unread": [dict(sent, **{"from": "alice"})], "read": []},
+            "alice": {"next_number": 1, "unread": [sent], "read": []},
+        })
+        self.assertEqual(self.remove("bob")["status"], "ok")
+        reloaded = MessageStore(self.server.messages.path)
+        self.assertNotIn("bob", reloaded.inboxes)
+        self.assertIs(reloaded.inboxes["alice"]["unread"][0]["sender_removed"], True)
+
+    def test_remove_with_a_failed_messages_save_still_removes(self):
+        # The account is gone either way, so the reply is ok and says what is left on disk.
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.server.messages.inboxes["bob"] = {"next_number": 1, "unread": [], "read": []}
+        os.mkdir(self.server.messages.path + ".tmp")  # every save of messages.json fails
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.remove("bob")
+        self.assertEqual(response["status"], "ok")
+        self.assertIn("could not be deleted from disk yet", response["data"]["message"])
+        self.assertNotIn("bob", self.server.users.users)
+        self.assertNotIn("bob", self.server.messages.inboxes)  # gone from memory at once
+        self.assertIn("messages.json", logs.output[0])
+        self.assertEqual(self.handle({"command": "help"}, user="root")["status"], "ok")
+
     def test_remove_is_admin_only(self):
         self.add_user("root", ROLE_ADMIN)
         self.add_user("alice")
@@ -644,21 +675,25 @@ class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
     def run_main(self, make_context=None, admin_error=None, users_error=None,
-                 messages_error=None):
+                 messages_error=None, message_store=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
         certificate's context, because ``server.crt`` is not in CI. ``admin_error``,
         ``users_error`` and ``messages_error``, if given, are raised by the stand-ins for
-        ``ensure_admin``, ``UserStore`` and ``MessageStore``.
+        ``ensure_admin``, ``UserStore`` and ``MessageStore``. ``message_store`` replaces the
+        ``MessageStore`` stand-in, whose default has nothing to clean up.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
+        if message_store is None:
+            message_store = mock.Mock(side_effect=messages_error)
+            message_store.return_value.drop_orphans.return_value = []
         output = io.StringIO()
         # main() would read the real users.json and messages.json and ask for an admin; none
         # of that is under test.
         with mock.patch("server.UserStore", side_effect=users_error), \
-                mock.patch("server.MessageStore", side_effect=messages_error), \
+                mock.patch("server.MessageStore", message_store), \
                 mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
@@ -686,6 +721,25 @@ class ServerMainTest(unittest.TestCase):
         self.assertIn("inbox 'alice' is not a valid inbox", output)
         self.assertIn("Fix or restore messages.json", output)
         server_class.assert_not_called()  # refused before the port is bound
+
+    def test_messages_clean_up_that_cant_be_saved_gives_a_message(self):
+        error = StorageError("Could not save messages.json: [Errno 13] Permission denied")
+        store_class = mock.Mock()
+        store_class.return_value.drop_orphans.side_effect = error
+        with mock.patch("server.Server") as server_class:
+            output = self.run_main(message_store=store_class)
+        self.assertIn("Could not save messages.json", output)
+        self.assertIn("Check that the server may write messages.json", output)
+        server_class.return_value.serve_forever.assert_not_called()
+
+    def test_messages_clean_up_is_reported(self):
+        store_class = mock.Mock()
+        store_class.return_value.drop_orphans.return_value = ["bob"]
+        with mock.patch("server.Server") as server_class:
+            # Ends main() where the real server would start serving.
+            server_class.return_value.serve_forever.side_effect = SystemExit(1)
+            output = self.run_main(message_store=store_class)
+        self.assertIn("dropped what was kept for accounts that no longer exist: bob", output)
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.
@@ -837,6 +891,7 @@ class ServerTest(unittest.TestCase):
         self.server = Server(  # port 0 = let the OS pick a free port
             port=0,
             users=users,
+            messages=MessageStore(os.path.join(self.tmp_dir.name, "messages.json")),
             tls_context=make_server_context(TEST_CERT, TEST_KEY),
             login_throttle=self.throttle,
         )

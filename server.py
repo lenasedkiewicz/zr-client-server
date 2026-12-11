@@ -24,6 +24,7 @@ from config import (
     LOG_LEVEL,
     MAX_LISTED_USERS,
     MAX_MESSAGE_SIZE,
+    MESSAGES_FILE,
     PORT,
     ROLE_ADMIN,
     SERVER_CREATED,
@@ -32,8 +33,13 @@ from config import (
     TLS_HANDSHAKE_TIMEOUT,
     TLS_KEY_FILE,
 )
+from messages import (
+    BROKEN_MESSAGES_HINT,
+    MESSAGES_SAVE_FAILED_HINT,
+    MessageStore,
+    MessagesFileError,
+)
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
-from messages import BROKEN_MESSAGES_HINT, MessageStore, MessagesFileError
 from throttle import LoginThrottle
 from users import StorageError, UserExistsError, UserStore, UsersFileError
 
@@ -233,8 +239,18 @@ class Server:
         username = args.get("username")
         self.users.remove(username)
         # Only after the account is gone: anyone may register the name now, and a new owner
-        # must not start locked out or part-way to a lockout.
+        # must not start locked out or part-way to a lockout, or find old messages.
         self.login_throttle.forget(username)
+        # users.json was saved first, so a crash here leaves only messages with no account,
+        # which the next start drops (MessageStore.drop_orphans).
+        try:
+            self.messages.forget_user(username)
+        except StorageError as error:
+            # Not "nothing was changed": the account is gone. The store has dropped the data
+            # in memory anyway, and its next save that works writes the file without it.
+            logger.warning("Removed an account, but could not save the messages file: %s", error)
+            return {"message": f"{username} has been removed. Their messages could not be "
+                               "deleted from disk yet; they will be at the next save"}
         return {"message": f"{username} has been removed"}
 
     def cmd_stop(self, args, session):
@@ -274,7 +290,7 @@ class Server:
             # The store has undone the change, so nothing happened and the session goes on.
             # The details (the path, the OS error) are for the operator's log, not the reply.
             # Only the command name is logged: the request may carry a password.
-            logger.warning("Could not save the users file during '%s': %s", name, error)
+            logger.warning("Could not save during '%s': %s", name, error)
             return {
                 "status": "error",
                 "command": name,
@@ -504,6 +520,16 @@ def main():
         except (KeyboardInterrupt, EOFError):
             print("\nAdmin setup cancelled - server not started")
             sys.exit(1)
+        try:
+            dropped = messages.drop_orphans(users.users)
+        except StorageError as error:
+            # Refuse to start, as for users.json: the next remove would fail the same way.
+            print(error)
+            print(MESSAGES_SAVE_FAILED_HINT)
+            sys.exit(1)
+        if dropped:  # left by a crash inside remove, between its two saves
+            print(f"{MESSAGES_FILE}: dropped what was kept for accounts that no longer exist: "
+                  + ", ".join(dropped))
         server.serve_forever()
 
 

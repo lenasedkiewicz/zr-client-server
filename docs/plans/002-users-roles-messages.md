@@ -70,8 +70,8 @@ Made by the owner on 2026-12-01, before any code.
 - A user may send a message to themselves.
 - Unread messages can't be deleted without reading them first.
 - An admin can't remove their own account (it's an admin, so they can't anyway).
-- Messages from a removed user stay in other users' inboxes under the old name. If someone
-  later registers that name, old messages show the same name. README records it.
+- Messages from a removed user stay in other users' inboxes, marked `"sender_removed": true`
+  (decided in task 3.1), so a later owner of the name doesn't seem to have written them.
 - The server shows the time a message was sent, from the wall clock, for display only.
 
 ## Commands
@@ -268,8 +268,16 @@ Branch `feat/messages-send`.
 - **Test:** messages survive a restart; a broken file gives a clear start-up error; an
   orphan inbox is removed at start; removing a user removes their inbox.
 - **Answer before coding:** `remove` writes two files. Which order is safer, and what does
-  a crash between the writes leave behind?
-- **Commit:** `feat: store private messages in their own file`
+  a crash between the writes leave behind? *Answered when briefed:* `users.json` first. A
+  crash then leaves an inbox nobody can open, which the next start drops. The other order
+  would lose the messages of an account that still exists.
+- **Done as:** three commits: the shared write, the store, then removal. Sent messages are
+  kept and marked `"sender_removed": true`. If `messages.json` can't be saved, memory is
+  *not* put back, since the account is already gone: `remove` replies `ok` with a warning.
+  **For 3.3 and 4.1:** replies must pass the mark on, and the client shows `bob (removed)`.
+- **Commits:** `refactor: share the atomic JSON write between stores`,
+  `feat: store private messages in their own file`,
+  `feat: remove a user's messages with their account`
 
 ### Task 3.2: `send <name> <text>`
 

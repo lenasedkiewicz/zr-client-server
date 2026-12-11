@@ -41,7 +41,7 @@ zr-client-server/
 │   ├── certs/           # test-only TLS certificates (step 10)
 │   ├── test_admin_setup.py
 │   ├── test_client.py   # client errors and timeouts, with mocks (step 16, batch 7)
-│   ├── test_messages.py # the messages.json store: broken files, a restart (step 19, task 3.1)
+│   ├── test_messages.py # the messages.json store: broken files, a restart, removed users (step 19, task 3.1)
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
@@ -632,6 +632,12 @@ clean; three doc passages and one test name had drifted.
     `users.json` (every save now fails). `register bob` → "The server could not save the
     change…", the server log shows a warning, and `info` still works. Remove the folder:
     `register bob` works.
+12. *(step 19, task 3.1)* Register `bob`, stop the server, and save this as `messages.json`:
+    `{"ghost": {"next_number": 1, "unread": [], "read": []}, "bob": {"next_number": 1,
+    "unread": [], "read": []}}`. `python server.py` → "messages.json: dropped what was kept
+    for accounts that no longer exist: ghost". As the admin, `remove bob` → "bob has been
+    removed", and `messages.json` is `{}`. Change the file to `[]` and start again → the
+    server refuses, naming `messages.json`. Delete the file afterwards.
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

@@ -4,8 +4,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from messages import MessageStore, MessagesFileError
+from storage import StorageError
 
 
 def message(sender="bob", text="Hi!", **extra):
@@ -72,6 +74,10 @@ class LoadMessagesFileTest(unittest.TestCase):
             "an inbox with a read number twice": {
                 "alice": inbox(3, read=[message(number=1), message(number=1)]),
             },
+            # Only the JSON value true marks a sender as removed; anything else is a bad file.
+            "an inbox with sender_removed as text": {
+                "alice": inbox(unread=[message(sender_removed="yes")]),
+            },
         }
         for name, data in cases.items():
             with self.subTest(name):
@@ -82,11 +88,88 @@ class LoadMessagesFileTest(unittest.TestCase):
                 if name.startswith("an inbox"):
                     self.assertIn("'alice'", str(caught.exception))  # names the bad inbox
 
+    def test_a_removed_sender_mark_loads(self):
+        self.write({"alice": inbox(unread=[message(sender_removed=True)])})
+        self.assertIs(MessageStore(self.path).inboxes["alice"]["unread"][0]["sender_removed"], True)
+
     def test_unreadable_file_is_refused_with_a_message(self):
         os.mkdir(self.path)  # a folder where the file should be: open() fails with an OSError
         with self.assertRaises(MessagesFileError) as caught:
             MessageStore(self.path)
         self.assertIsInstance(caught.exception.__cause__, OSError)
+
+
+class KeptMessagesTestCase(unittest.TestCase):
+    """Three users who have written to each other. No tests here: subclasses add them."""
+
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "messages.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({
+                "bob": inbox(2, unread=[message("alice")], read=[message("carol", number=1)]),
+                "alice": inbox(1, unread=[message("bob"), message("carol")]),
+                "carol": inbox(2, read=[message("bob", number=1)]),
+            }, f)
+        self.store = MessageStore(self.path)
+
+    def senders(self, owner, store=None):
+        """Return ``(from, sender_removed)`` for each of ``owner``'s messages, unread first."""
+        inbox_ = (store or self.store).inboxes[owner]
+        return [(m["from"], m.get("sender_removed", False))
+                for m in inbox_["unread"] + inbox_["read"]]
+
+
+class ForgetUserTest(KeptMessagesTestCase):
+    """Everything kept under a removed name goes with it: its next owner inherits nothing."""
+
+    def test_drops_the_inbox_and_marks_the_messages_sent(self):
+        self.store.forget_user("bob")
+        reloaded = MessageStore(self.path)  # saved, not only changed in memory
+        for store in (self.store, reloaded):
+            self.assertNotIn("bob", store.inboxes)
+            self.assertEqual(self.senders("alice", store), [("bob", True), ("carol", False)])
+            self.assertEqual(self.senders("carol", store), [("bob", True)])
+
+    def test_a_name_with_nothing_kept_writes_nothing(self):
+        with mock.patch("messages.write_json_atomic") as write:
+            self.store.forget_user("dave")
+        write.assert_not_called()
+
+    def test_a_failed_save_still_forgets_in_memory(self):
+        # On purpose, unlike the users store: the account is already gone, so putting the
+        # inbox back would keep it for whoever registers the name next. The next save that
+        # works writes the file without it.
+        with mock.patch("messages.write_json_atomic", side_effect=StorageError("disk full")):
+            with self.assertRaises(StorageError):
+                self.store.forget_user("bob")
+        self.assertNotIn("bob", self.store.inboxes)
+        self.assertEqual(self.senders("alice"), [("bob", True), ("carol", False)])
+        self.store._save()
+        self.assertNotIn("bob", MessageStore(self.path).inboxes)
+
+
+class DropOrphansTest(KeptMessagesTestCase):
+    """At start-up: data left under names with no account (a crash inside ``remove``)."""
+
+    def test_drops_data_of_names_without_an_account(self):
+        dropped = self.store.drop_orphans({"alice", "carol"})
+        self.assertEqual(dropped, ["bob"])
+        reloaded = MessageStore(self.path)
+        self.assertNotIn("bob", reloaded.inboxes)
+        self.assertEqual(self.senders("alice", reloaded), [("bob", True), ("carol", False)])
+
+    def test_nothing_to_drop_writes_nothing(self):
+        with mock.patch("messages.write_json_atomic") as write:
+            self.assertEqual(self.store.drop_orphans({"alice", "bob", "carol"}), [])
+        write.assert_not_called()
+
+    def test_an_already_marked_sender_is_not_dropped_again(self):
+        self.store.forget_user("bob")
+        with mock.patch("messages.write_json_atomic") as write:
+            self.assertEqual(self.store.drop_orphans({"alice", "carol"}), [])
+        write.assert_not_called()
 
 
 if __name__ == "__main__":

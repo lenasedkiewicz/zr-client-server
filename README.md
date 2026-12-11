@@ -156,7 +156,7 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `stop`   | admin | Stops both the server and the client |
 | `promote <username>` | admin | Makes a user an admin |
 | `demote <username>` | superadmin | Makes an admin a regular user; never the superadmin |
-| `remove <username>` | admin | Deletes a regular user's account; never an admin |
+| `remove <username>` | admin | Deletes a regular user's account and inbox; never an admin |
 | `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
 
 Access levels: **public** works without logging in, **user** needs any account,
@@ -276,6 +276,13 @@ valid) stops the start-up with a message naming the file and the first bad inbox
 `python run.py` checks it before the admin prompt. Fix or restore the file, or move it away
 to start with no messages.
 
+`remove` deletes the user's inbox with the account. Messages that user sent stay with the
+people who received them, marked `"sender_removed": true`, so they can't be mistaken for
+messages from someone who registers the name later. `users.json` is saved first. If the
+server stops before it saves `messages.json`, the next start finishes the job: it drops
+whatever is kept for names without an account and prints those names. If that clean-up can't be
+saved, the server prints the error and exits with code 1.
+
 ## Security assumptions
 
 This is the server's threat model: who it trusts, what it protects, and the gaps it knowingly
@@ -343,8 +350,11 @@ Most values live in `config.py`, under the names given here.
   stolen, stop the server and edit `users.json` (the `role` and `"protected"` fields).
 - **A removed name is free again.** Anyone may `register` it, and the data is keyed by
   name, so whatever was left under it would go to the new owner. `remove` deletes the
-  account and its login count, which is all there is per user today; messages (planned)
-  must be deleted with it.
+  account, its login count and its inbox, and marks the messages it sent. One gap is left,
+  because the two files can't be saved in one step: if `messages.json` isn't saved, the name
+  is registered again, and the server stops before any later save of that file works, then
+  after the restart the new owner has the old inbox. `remove` warns the admin when that save
+  fails, and the log names the error.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
   in, or ran `stop`, `promote`, `demote` or `remove`.
 
@@ -367,7 +377,7 @@ zr-client-server/
 │   ├── certs/         # test-only certificates (never use them elsewhere)
 │   ├── test_admin_setup.py
 │   ├── test_client.py
-│   ├── test_messages.py  # the messages.json store: broken files, a restart
+│   ├── test_messages.py  # the messages.json store: broken files, a restart, removed users
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
