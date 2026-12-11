@@ -24,6 +24,7 @@ from config import (
     LOG_LEVEL,
     MAX_LISTED_USERS,
     MAX_MESSAGE_SIZE,
+    MAX_PRIVATE_MESSAGE_CHARS,
     MESSAGES_FILE,
     PORT,
     ROLE_ADMIN,
@@ -131,6 +132,12 @@ class Server:
             ),
             "info": (
                 self.cmd_info, "Returns the server version and its creation date", ACCESS_USER,
+            ),
+            "send": (
+                self.cmd_send,
+                f"Sends a private message (up to {MAX_PRIVATE_MESSAGE_CHARS} characters): "
+                "send <username> <text>",
+                ACCESS_USER,
             ),
             "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
             "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
@@ -252,6 +259,19 @@ class Server:
             return {"message": f"{username} has been removed. Their messages could not be "
                                "deleted from disk yet; they will be at the next save"}
         return {"message": f"{username} has been removed"}
+
+    def cmd_send(self, args, session):
+        # The text first: its errors must not depend on whether the recipient exists.
+        text = args.get("text")
+        self.messages.check_text(text)
+        recipient = args.get("username")
+        # One reply for both, so a refusal doesn't tell an unknown name from a full inbox.
+        # (A message that is accepted does confirm the name: README "Known gaps".)
+        if not self.users.exists(recipient) or not self.messages.deliver(
+            session["user"], recipient, text
+        ):
+            raise ValueError("Inbox is full or user does not exist")
+        return {"message": f"Message sent to {recipient}"}
 
     def cmd_stop(self, args, session):
         self.running = False

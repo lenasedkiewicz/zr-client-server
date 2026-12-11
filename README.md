@@ -153,6 +153,7 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `logout` | user | Logs out of the current account |
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
+| `send <username> <text>` | user | Sends a private message of 1–255 printable characters to a user |
 | `stop`   | admin | Stops both the server and the client |
 | `promote <username>` | admin | Makes a user an admin |
 | `demote <username>` | superadmin | Makes an admin a regular user; never the superadmin |
@@ -231,6 +232,13 @@ Response (`users`, as an admin; hashes and salts are never included):
 {"status": "ok", "command": "users", "data": {"total": 2, "users": [{"username": "root", "role": "admin", "protected": true}, {"username": "alice", "role": "user", "protected": false}]}}
 ```
 
+Request and refusal (`send`; an unknown user and a full inbox get this same reply):
+
+```json
+{"command": "send", "args": {"username": "bob", "text": "Hi!"}}
+{"status": "error", "command": "send", "message": "Inbox is full or user does not exist"}
+```
+
 `users` lists at most `MAX_LISTED_USERS` (200) accounts in file order, so the reply stays
 well under the 64 KiB message limit; `total` counts them all.
 
@@ -268,8 +276,17 @@ Messages are kept in `messages.json` (git-ignored) next to the server, apart fro
 `users.json`, it is created readable only by its owner on Linux and macOS, written
 atomically, and read only when the server starts. Each user who has received something has
 an inbox there: the unread messages, the read ones with their numbers, and the next number
-to hand out. The commands that send and read messages are still being built (Step 19 in
-`PLAN.md`).
+to hand out. The commands that show, read and delete messages are still being built (Step 19
+in `PLAN.md`).
+
+`send bob Hi there!` sends the rest of the line as one text, with the spaces inside it kept.
+The text must have 1–255 characters (`MAX_PRIVATE_MESSAGE_CHARS`), counted as characters, so
+`ą` is one. Every character must be printable: control characters, tabs, line breaks and
+invisible ones are refused. That also rules out non-breaking spaces and emoji joined from
+several, such as family emoji; simple emoji work. An inbox holds at most 5 unread messages
+(`MAX_UNREAD_MESSAGES`). When it is full, the sender gets "Inbox is full or user does not
+exist" and the message isn't stored. You may write to yourself. The time saved with a message
+is the server's local clock.
 
 A `messages.json` the server can't use (not readable, not JSON, or with an inbox that isn't
 valid) stops the start-up with a message naming the file and the first bad inbox, and
@@ -313,7 +330,8 @@ Most values live in `config.py`, under the names given here.
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
-| Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
+| What one user can print in another's terminal | Only printable characters are stored, checked by the server when a message is sent and again when `messages.json` is loaded. So a message can't carry escape codes that clear the screen or fake a prompt. The sender's name comes from the login, never from the request | `messages.py`, `server.py` |
+| Logs | Requests are never logged, because `login` and `register` carry passwords and `send` carries a private text | `server.py` |
 | A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `storage.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
@@ -333,6 +351,12 @@ Most values live in `config.py`, under the names given here.
   one login failure, which the lockout counts. Only a sign-up confirmed out of band (an
   emailed link, say) closes this fully. A new account also writes `users.json`, which a
   taken name skips: milliseconds, against the much longer hashing time.
+- **`send` can confirm that a name exists.** An unknown name and a full inbox get the same
+  reply, but a message that is accepted proves that the account exists, to any logged-in user.
+  It can't be avoided while a sender must be told that the inbox is full. The time taken (only
+  an accepted message writes the file) tells nothing the reply doesn't.
+- **Anyone can fill an inbox.** Five messages from one user block everyone else until the
+  owner reads some. There is no limit per sender and no way to block one.
 - **`register` has no rate limit.** One client can create accounts, or test names as above,
   as fast as the password hashing allows.
 - **On Windows the file modes don't apply.** `users.json` and `server.key` get their folder's

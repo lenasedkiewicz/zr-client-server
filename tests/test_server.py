@@ -24,6 +24,8 @@ from config import (
     ENCODING,
     HOST,
     MAX_MESSAGE_SIZE,
+    MAX_PRIVATE_MESSAGE_CHARS,
+    MAX_UNREAD_MESSAGES,
     PORT,
     ROLE_ADMIN,
     ROLE_USER,
@@ -562,12 +564,89 @@ class HandleRequestTest(unittest.TestCase):
         self.assertIn("bob", self.server.users.users)
         self.assertEqual(self.server.login_throttle.failures["bob"], 1)
 
+    def send(self, username, text, by="alice"):
+        args = {"username": username, "text": text}
+        return self.handle({"command": "send", "args": args}, user=by)
+
+    def unread(self, username):
+        inbox = MessageStore(self.server.messages.path).inboxes.get(username)
+        return [(m["from"], m["text"]) for m in inbox["unread"]] if inbox else []
+
+    def test_send_stores_the_message_for_the_recipient(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        self.assertEqual(self.send("bob", "Cześć!"), {
+            "status": "ok", "command": "send", "data": {"message": "Message sent to bob"},
+        })
+        self.assertEqual(self.send("alice", "note to self")["status"], "ok")
+        self.assertEqual(self.unread("bob"), [("alice", "Cześć!")])
+        self.assertEqual(self.unread("alice"), [("alice", "note to self")])
+
+    def test_send_takes_the_sender_from_the_session(self):
+        # A "from" in the request must not let anyone write as somebody else.
+        self.add_user("alice")
+        self.add_user("bob")
+        args = {"username": "bob", "text": "hi", "from": "root"}
+        self.handle({"command": "send", "args": args}, user="alice")
+        self.assertEqual(self.unread("bob"), [("alice", "hi")])
+
+    def test_send_needs_a_login(self):
+        self.add_user("bob")
+        self.assertIn("Login required", self.send("bob", "hi", by=None)["message"])
+        self.assertEqual(self.unread("bob"), [])
+
+    def test_full_inbox_and_unknown_user_get_the_same_reply(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        for _ in range(MAX_UNREAD_MESSAGES):
+            self.assertEqual(self.send("bob", "hi")["status"], "ok")
+        full = self.send("bob", "one too many")
+        self.assertEqual(full, {
+            "status": "error", "command": "send",
+            "message": "Inbox is full or user does not exist",
+        })
+        for unknown in ("nobody", "BOB", "", None, 42, ["bob"], {"bob": 1}):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(self.send(unknown, "hi"), full)
+        self.assertEqual(len(self.unread("bob")), MAX_UNREAD_MESSAGES)
+        self.assertEqual(list(self.server.messages.inboxes), ["bob"])  # none for unknown names
+
+    def test_send_to_an_account_without_a_role_works(self):
+        # A record from before roles existed is a regular user, so it can get messages.
+        self.add_user("alice")
+        self.add_user("bob")
+        del self.server.users.users["bob"]["role"]
+        self.assertEqual(self.send("bob", "hi")["status"], "ok")
+
+    def test_bad_text_gets_the_same_error_for_any_recipient(self):
+        # Checked before the recipient, so the reply can't tell whether the name exists.
+        self.add_user("alice")
+        self.add_user("bob")
+        for text in (None, ["hi"], "", "x" * (MAX_PRIVATE_MESSAGE_CHARS + 1), "\x1b[2J", "a\nb"):
+            with self.subTest(text=ascii(text)[:20]):
+                response = self.send("bob", text)
+                self.assertEqual(response["status"], "error")
+                self.assertIn("Message", response["message"])
+                self.assertEqual(self.send("nobody", text), response)
+        self.assertEqual(self.unread("bob"), [])
+
+    def test_failed_send_is_not_stored_and_the_server_goes_on(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        os.mkdir(self.server.messages.path + ".tmp")  # every save of messages.json fails
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.send("bob", "a private text")
+        self.assertIn("could not save", response["message"])
+        self.assertNotIn("private", logs.output[0])  # the text is never logged
+        self.assertEqual(self.server.messages.inboxes, {})
+        self.assertEqual(self.handle({"command": "info"})["status"], "ok")
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("boss", ROLE_ADMIN)
         self.add_superadmin()
         everyone = {"register", "login", "help"}
-        users = everyone | {"logout", "uptime", "info"}
+        users = everyone | {"logout", "uptime", "info", "send"}
         admins = users | {"stop", "users", "promote", "remove"}
         superadmin = admins | {"demote"}
         for user, expected in (
@@ -989,15 +1068,18 @@ class ServerTest(unittest.TestCase):
     def test_help_for_a_user_leaves_out_admin_commands(self):
         self.login_as()
         response = self.request("help")
-        self.assertEqual(set(response["data"]), {"register", "login", "logout", "uptime", "info", "help"})
+        self.assertEqual(
+            set(response["data"]),
+            {"register", "login", "logout", "uptime", "info", "help", "send"},
+        )
 
     def test_help_for_an_admin_lists_admin_commands(self):
         self.login_as_admin()  # a regular admin: demote is superadmin-only, so it isn't listed
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop", "users", "promote",
-             "remove"},
+            {"register", "login", "logout", "uptime", "info", "help", "send", "stop", "users",
+             "promote", "remove"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -1289,6 +1371,18 @@ class ServerTest(unittest.TestCase):
         self.disconnect()
         self.connect()
         self.assertEqual(self.login("bob")["message"], "Invalid username or password")
+
+    def test_send_over_the_network(self):
+        self.register("bob")
+        self.login_as("alice")
+        self.assertEqual(
+            self.request("send", {"username": "bob", "text": "Zażółć!"})["status"], "ok"
+        )
+        refused = self.request("send", {"username": "bob", "text": "\x1b[2J"})
+        self.assertEqual(refused["status"], "error")
+        self.assertEqual(self.request("info")["status"], "ok")  # the session goes on
+        stored = self.server.messages.inboxes["bob"]["unread"]
+        self.assertEqual([(m["from"], m["text"]) for m in stored], [("alice", "Zażółć!")])
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

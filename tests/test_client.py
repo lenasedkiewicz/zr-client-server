@@ -82,6 +82,26 @@ class BuildRequestTest(unittest.TestCase):
                     "command": command, "args": {"username": "bob", "password": "secret123"},
                 })
 
+    def test_send_keeps_the_text_in_one_piece(self):
+        for line, text in (
+            ("send bob hi", "hi"),
+            ("  SEND   bob   two  spaces,  kept ", "two  spaces,  kept"),
+            ("send bob zażółć gęślą jaźń", "zażółć gęślą jaźń"),
+        ):
+            with self.subTest(line=line):
+                request, output = self.build(line)
+                self.assertEqual(
+                    request, {"command": "send", "args": {"username": "bob", "text": text}}
+                )
+                self.assertEqual(output, "")
+
+    def test_send_without_a_name_or_text_sends_nothing(self):
+        for line in ("send", "send bob", "send bob   "):
+            with self.subTest(line=line):
+                request, output = self.build(line)
+                self.assertIsNone(request)
+                self.assertEqual(output.strip(), "Usage: send <username> <text>")
+
     def test_wrong_number_of_arguments_sends_nothing(self):
         for command in ("register", "login", "promote", "demote", "remove"):
             for line in (command, f"{command} bob carol"):

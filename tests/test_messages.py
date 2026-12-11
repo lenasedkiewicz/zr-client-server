@@ -1,11 +1,13 @@
 """Tests for the messages file: loading a broken one, and messages surviving a restart."""
 
+import datetime
 import json
 import os
 import tempfile
 import unittest
 from unittest import mock
 
+from config import MAX_PRIVATE_MESSAGE_CHARS, MAX_UNREAD_MESSAGES
 from messages import MessageStore, MessagesFileError
 from storage import StorageError
 
@@ -74,6 +76,13 @@ class LoadMessagesFileTest(unittest.TestCase):
             "an inbox with a read number twice": {
                 "alice": inbox(3, read=[message(number=1), message(number=1)]),
             },
+            # Printed in the reader's terminal, so an escape code must not get in this way either.
+            "an inbox with an escape code in a text": {
+                "alice": inbox(unread=[message(text="\x1b[2J")]),
+            },
+            "an inbox with an escape code in a sender": {
+                "alice": inbox(unread=[message("\x1b[2J")]),
+            },
             # Only the JSON value true marks a sender as removed; anything else is a bad file.
             "an inbox with sender_removed as text": {
                 "alice": inbox(unread=[message(sender_removed="yes")]),
@@ -88,6 +97,12 @@ class LoadMessagesFileTest(unittest.TestCase):
                 if name.startswith("an inbox"):
                     self.assertIn("'alice'", str(caught.exception))  # names the bad inbox
 
+    def test_more_than_the_limits_still_loads(self):
+        # Lowering a limit in config.py must not stop the server from starting.
+        texts = ["x" * (MAX_PRIVATE_MESSAGE_CHARS + 1)] * (MAX_UNREAD_MESSAGES + 1)
+        self.write({"alice": inbox(unread=[message(text=text) for text in texts])})
+        self.assertEqual(len(MessageStore(self.path).inboxes["alice"]["unread"]), len(texts))
+
     def test_a_removed_sender_mark_loads(self):
         self.write({"alice": inbox(unread=[message(sender_removed=True)])})
         self.assertIs(MessageStore(self.path).inboxes["alice"]["unread"][0]["sender_removed"], True)
@@ -97,6 +112,71 @@ class LoadMessagesFileTest(unittest.TestCase):
         with self.assertRaises(MessagesFileError) as caught:
             MessageStore(self.path)
         self.assertIsInstance(caught.exception.__cause__, OSError)
+
+
+class CheckTextTest(unittest.TestCase):
+    def test_accepted(self):
+        for text in (
+            "a", "Hi there!", "x" * MAX_PRIVATE_MESSAGE_CHARS, "\U0001f600",
+            "ż" * MAX_PRIVATE_MESSAGE_CHARS,  # characters, not bytes: this is 510 bytes of UTF-8
+        ):
+            with self.subTest(text=text[:10]):
+                MessageStore.check_text(text)
+
+    def test_refused(self):
+        for text in (
+            None, 42, ["hi"], {"text": "hi"}, True,  # any JSON type can arrive
+            "",
+            "x" * (MAX_PRIVATE_MESSAGE_CHARS + 1),
+            "\x1b[2J",  # clears the reader's screen
+            "a\nb", "a\tb", "a\x00b",
+            "a\u202eb",  # right-to-left override: shows the text in another order
+            "\ud83d",  # half of an emoji, which can't be saved as UTF-8
+        ):
+            with self.subTest(text=ascii(text)[:20]):
+                with self.assertRaises(ValueError):
+                    MessageStore.check_text(text)
+
+
+class DeliverTest(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "messages.json")
+        sent_at = datetime.datetime(2026, 12, 1, 10, 15, 0, 123456)
+        self.store = MessageStore(self.path, now=lambda: sent_at)
+
+    def test_message_is_saved_with_its_sender_and_time(self):
+        self.assertTrue(self.store.deliver("bob", "alice", "zażółć"))
+        self.assertEqual(
+            MessageStore(self.path).inboxes, {"alice": inbox(unread=[message(text="zażółć")])}
+        )
+
+    def test_messages_keep_their_order(self):
+        for text in ("first", "second"):
+            self.store.deliver("bob", "alice", text)
+        unread = MessageStore(self.path).inboxes["alice"]["unread"]
+        self.assertEqual([m["text"] for m in unread], ["first", "second"])
+
+    def test_full_inbox_takes_nothing_more(self):
+        for _ in range(MAX_UNREAD_MESSAGES):
+            self.assertTrue(self.store.deliver("bob", "alice", "hi"))
+        self.assertFalse(self.store.deliver("bob", "alice", "one too many"))
+        self.assertEqual(
+            len(MessageStore(self.path).inboxes["alice"]["unread"]), MAX_UNREAD_MESSAGES
+        )
+        self.assertTrue(self.store.deliver("bob", "carol", "hi"))  # the limit is per inbox
+
+    def test_failed_save_takes_the_message_back(self):
+        with mock.patch("messages.write_json_atomic", side_effect=StorageError("disk full")):
+            with self.assertRaises(StorageError):
+                self.store.deliver("bob", "alice", "hi")
+        self.assertEqual(self.store.inboxes, {})  # no empty inbox left either
+        self.store.deliver("bob", "alice", "kept")
+        with mock.patch("messages.write_json_atomic", side_effect=StorageError("disk full")):
+            with self.assertRaises(StorageError):
+                self.store.deliver("bob", "alice", "lost")
+        self.assertEqual([m["text"] for m in self.store.inboxes["alice"]["unread"]], ["kept"])
 
 
 class KeptMessagesTestCase(unittest.TestCase):

@@ -516,7 +516,8 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
   messages; messages live in their own git-ignored `messages.json`; the limit counts
   characters; reading moves a message to a numbered read list (max 10), and `delete <n>` or
   `delete all` clears it; a full inbox and an unknown recipient get one reply, "Inbox is
-  full or user does not exist", so Step 18 still holds.
+  full or user does not exist". (Task 3.2: that hides names only when a message is refused;
+  an accepted one confirms the name. README "Known gaps" records it.)
 - **Out of scope:** `passwd`, notifications, encryption at rest, concurrent clients.
 - **Version:** new features, so the last batch bumps to `0.2.0-alpha`.
 - **Commit:** `docs: plan user management, roles and private messages (step 19)`.
@@ -638,6 +639,10 @@ clean; three doc passages and one test name had drifted.
     for accounts that no longer exist: ghost". As the admin, `remove bob` → "bob has been
     removed", and `messages.json` is `{}`. Change the file to `[]` and start again → the
     server refuses, naming `messages.json`. Delete the file afterwards.
+13. *(step 19, task 3.2)* Register `alice` and `bob`. As `alice`: `send bob` → a usage line;
+    `send bob Cześć,  Bob!` → "Message sent to bob", and `messages.json` has the text with
+    both spaces (`ś` and `ć` are stored as `\u015b` and `\u0107`). Send four more, and the
+    sixth → "Inbox is full or user does not exist"; `send nobody hi` → the same reply.
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

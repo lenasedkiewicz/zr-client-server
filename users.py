@@ -185,6 +185,10 @@ class UserStore:
             del self.users[username]  # undo, so a login can't use an account the file lacks
             raise
 
+    def exists(self, username):
+        """Return True if ``username`` has an account. Any other JSON type is just "no"."""
+        return isinstance(username, str) and username in self.users
+
     def role_of(self, username):
         """Return the stored role of ``username``, or ``None`` if there is no such account.
 

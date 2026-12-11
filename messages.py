@@ -4,10 +4,17 @@ Separate from ``users.json`` on purpose: saving a message never rewrites the fil
 password hashes, so a messaging bug can't damage the accounts.
 """
 
+import datetime
 import json
 
-from config import ENCODING, MESSAGES_FILE, MESSAGES_FILE_MODE
-from storage import write_json_atomic
+from config import (
+    ENCODING,
+    MAX_PRIVATE_MESSAGE_CHARS,
+    MAX_UNREAD_MESSAGES,
+    MESSAGES_FILE,
+    MESSAGES_FILE_MODE,
+)
+from storage import StorageError, write_json_atomic
 
 # Printed under a MessagesFileError by both entry points (server.py, run.py), which then exit.
 BROKEN_MESSAGES_HINT = (
@@ -32,8 +39,9 @@ class MessagesFileError(Exception):
 
 
 class MessageStore:
-    def __init__(self, path=MESSAGES_FILE):
+    def __init__(self, path=MESSAGES_FILE, now=datetime.datetime.now):
         self.path = path
+        self.now = now  # the wall clock, for display only; injectable for the tests
         self.inboxes = self._load()
 
     def _load(self):
@@ -61,14 +69,18 @@ class MessageStore:
                 raise MessagesFileError(
                     f"{self.path}: inbox '{username}' is not a valid inbox (needs exactly "
                     '"next_number" (a whole number from 1), "unread" and "read" lists of flat '
-                    'messages with string "from", "sent" and "text", and each read message '
+                    'messages with printable "from", "sent" and "text", and each read message '
                     'a different whole "number" from 1 to below "next_number")'
                 )
         return inboxes
 
     @staticmethod
     def _is_valid_message(message):
-        """Return True if ``message`` is flat and has the string fields every message has."""
+        """Return True if ``message`` is flat and has the printable fields every message has.
+
+        Printable, because they end up in a reader's terminal (see ``check_text``). The limits
+        on length and number are not checked: lowering one must not stop the server's start.
+        """
         if not isinstance(message, dict):
             return False
         # Flat, so no part of the file can be too deep for _save (see users.py).
@@ -77,7 +89,8 @@ class MessageStore:
         # Set by forget_user. Only true is written, so any other value means a bad file.
         if "sender_removed" in message and message["sender_removed"] is not True:
             return False
-        return all(isinstance(message.get(field), str) for field in MESSAGE_FIELDS)
+        values = [message.get(field) for field in MESSAGE_FIELDS]
+        return all(isinstance(value, str) and value.isprintable() for value in values)
 
     @classmethod
     def _is_valid_inbox(cls, inbox):
@@ -101,6 +114,42 @@ class MessageStore:
         if any(type(number) is not int or not 1 <= number < next_number for number in numbers):
             return False
         return len(set(numbers)) == len(numbers)
+
+    @staticmethod
+    def check_text(text):
+        """Raise ``ValueError`` with a user-facing message unless ``text`` may be sent.
+
+        One user's text is printed in another user's terminal, where an escape code could
+        clear the screen or fake a prompt (CWE-150). ``isprintable`` refuses control
+        characters, line breaks, direction overrides and lone surrogates.
+        """
+        if not isinstance(text, str) or not 1 <= len(text) <= MAX_PRIVATE_MESSAGE_CHARS:
+            raise ValueError(f"Message must be 1-{MAX_PRIVATE_MESSAGE_CHARS} characters")
+        if not text.isprintable():
+            raise ValueError("Message contains a character that can't be used")
+
+    def deliver(self, sender, recipient, text):
+        """Add a message to ``recipient``'s unread ones; return False if the inbox is full.
+
+        The caller checks the text (``check_text``) and that the recipient has an account.
+        Raises ``StorageError`` if the file can't be written; the message is then not stored.
+        """
+        inbox = self.inboxes.get(recipient)
+        if inbox is not None and len(inbox["unread"]) >= MAX_UNREAD_MESSAGES:
+            return False
+        is_new = inbox is None
+        if is_new:
+            inbox = self.inboxes[recipient] = {"next_number": 1, "unread": [], "read": []}
+        sent = self.now().isoformat(timespec="seconds")
+        inbox["unread"].append({"from": sender, "sent": sent, "text": text})
+        try:
+            self._save()
+        except StorageError:
+            inbox["unread"].pop()  # memory matches the file again
+            if is_new:
+                del self.inboxes[recipient]
+            raise
+        return True
 
     def forget_user(self, username):
         """Drop everything kept under the removed account ``username``; save if anything changed.

@@ -37,6 +37,10 @@ MAX_LISTED_USERS = 200
 # Private messages, kept apart from users.json so a messaging bug can't damage the accounts.
 MESSAGES_FILE = "messages.json"
 MESSAGES_FILE_MODE = USERS_FILE_MODE  # owner-only too: the messages are private
+# Longest text of one message, in characters, not bytes: Polish letters take two bytes in UTF-8.
+MAX_PRIVATE_MESSAGE_CHARS = 255
+# Most unread messages one inbox holds; a sender to a full one is refused until some are read.
+MAX_UNREAD_MESSAGES = 5
 
 # TLS (create the pair once with openssl - see README "Setup")
 TLS_CERT_FILE = "server.crt"
