@@ -643,6 +643,8 @@ clean; three doc passages and one test name had drifted.
     `send bob Cześć,  Bob!` → "Message sent to bob", and `messages.json` has the text with
     both spaces (`ś` and `ć` are stored as `\u015b` and `\u0107`). Send four more, and the
     sixth → "Inbox is full or user does not exist"; `send nobody hi` → the same reply.
+    `inbox` as `bob` → `"unread": 5` and an empty `"read"` list; as `alice` → `"unread": 0`.
+    Logged out → "Login required".
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

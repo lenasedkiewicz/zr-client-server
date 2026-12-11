@@ -154,6 +154,7 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
 | `send <username> <text>` | user | Sends a private message of 1–255 printable characters to a user |
+| `inbox`  | user | Shows how many unread messages you have, and the start of each read one |
 | `stop`   | admin | Stops both the server and the client |
 | `promote <username>` | admin | Makes a user an admin |
 | `demote <username>` | superadmin | Makes an admin a regular user; never the superadmin |
@@ -239,6 +240,12 @@ Request and refusal (`send`; an unknown user and a full inbox get this same repl
 {"status": "error", "command": "send", "message": "Inbox is full or user does not exist"}
 ```
 
+Response (`inbox`; a longer text is cut and ends with `…`):
+
+```json
+{"status": "ok", "command": "inbox", "data": {"unread": 2, "read": [{"number": 1, "from": "bob", "sent": "2026-12-11T10:15:00", "preview": "Hi there!"}]}}
+```
+
 `users` lists at most `MAX_LISTED_USERS` (200) accounts in file order, so the reply stays
 well under the 64 KiB message limit; `total` counts them all.
 
@@ -276,8 +283,8 @@ Messages are kept in `messages.json` (git-ignored) next to the server, apart fro
 `users.json`, it is created readable only by its owner on Linux and macOS, written
 atomically, and read only when the server starts. Each user who has received something has
 an inbox there: the unread messages, the read ones with their numbers, and the next number
-to hand out. The commands that show, read and delete messages are still being built (Step 19
-in `PLAN.md`).
+to hand out. The commands that read and delete messages are still being built (Step 19 in
+`PLAN.md`).
 
 `send bob Hi there!` sends the rest of the line as one text, with the spaces inside it kept.
 The text must have 1–255 characters (`MAX_PRIVATE_MESSAGE_CHARS`), counted as characters, so
@@ -287,6 +294,11 @@ several, such as family emoji; simple emoji work. An inbox holds at most 5 unrea
 (`MAX_UNREAD_MESSAGES`). When it is full, the sender gets "Inbox is full or user does not
 exist" and the message isn't stored. You may write to yourself. The time saved with a message
 is the server's local clock.
+
+`inbox` shows your own messages only, and takes no name, so nobody can ask for another user's
+inbox, admins included. Unread messages are only counted. Each read one is listed with its
+number, sender, time and first 40 characters (`MESSAGE_PREVIEW_CHARS`), and with
+`"sender_removed": true` if the sender's account was removed.
 
 A `messages.json` the server can't use (not readable, not JSON, or with an inbox that isn't
 valid) stops the start-up with a message naming the file and the first bad inbox, and

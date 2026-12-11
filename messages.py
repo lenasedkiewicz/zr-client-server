@@ -11,6 +11,7 @@ from config import (
     ENCODING,
     MAX_PRIVATE_MESSAGE_CHARS,
     MAX_UNREAD_MESSAGES,
+    MESSAGE_PREVIEW_CHARS,
     MESSAGES_FILE,
     MESSAGES_FILE_MODE,
 )
@@ -150,6 +151,36 @@ class MessageStore:
                 del self.inboxes[recipient]
             raise
         return True
+
+    def summary(self, username):
+        """Return ``username``'s unread count and the start of each read message.
+
+        Unread messages are only counted: opening them is a separate step. Each entry is built
+        from chosen fields, so anything else stored with a message stays out of the reply.
+        """
+        inbox = self.inboxes.get(username)
+        if inbox is None:
+            return {"unread": 0, "read": []}
+        return {
+            "unread": len(inbox["unread"]),
+            "read": [self._preview(message) for message in inbox["read"]],
+        }
+
+    @staticmethod
+    def _preview(message):
+        """Return what ``summary`` shows of one read message."""
+        text = message["text"]
+        if len(text) > MESSAGE_PREVIEW_CHARS:
+            text = text[:MESSAGE_PREVIEW_CHARS] + "…"
+        entry = {
+            "number": message["number"],
+            "from": message["from"],
+            "sent": message["sent"],
+            "preview": text,
+        }
+        if message.get("sender_removed") is True:
+            entry["sender_removed"] = True  # the name may belong to someone else by now
+        return entry
 
     def forget_user(self, username):
         """Drop everything kept under the removed account ``username``; save if anything changed.

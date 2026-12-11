@@ -641,12 +641,37 @@ class HandleRequestTest(unittest.TestCase):
         self.assertEqual(self.server.messages.inboxes, {})
         self.assertEqual(self.handle({"command": "info"})["status"], "ok")
 
+    def test_inbox_shows_only_the_callers_messages(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        self.add_superadmin()
+        self.server.messages.inboxes["bob"] = {"next_number": 2, "unread": [], "read": [
+            {"from": "alice", "sent": "2026-12-01T10:15:00", "text": "for bob", "number": 1},
+        ]}
+        self.send("bob", "also for bob")
+        empty = {"status": "ok", "command": "inbox", "data": {"unread": 0, "read": []}}
+        # A name in args is ignored, so nobody can ask for another inbox, not even an admin.
+        for user in ("alice", "root"):
+            for args in ({}, {"username": "bob"}):
+                with self.subTest(user=user, args=args):
+                    request = {"command": "inbox", "args": args}
+                    self.assertEqual(self.handle(request, user=user), empty)
+        self.assertEqual(self.handle({"command": "inbox"}, user="bob")["data"], {
+            "unread": 1,
+            "read": [{"number": 1, "from": "alice", "sent": "2026-12-01T10:15:00",
+                      "preview": "for bob"}],
+        })
+
+    def test_inbox_needs_a_login(self):
+        response = self.handle({"command": "inbox"}, user=None)
+        self.assertIn("Login required", response["message"])
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("boss", ROLE_ADMIN)
         self.add_superadmin()
         everyone = {"register", "login", "help"}
-        users = everyone | {"logout", "uptime", "info", "send"}
+        users = everyone | {"logout", "uptime", "info", "send", "inbox"}
         admins = users | {"stop", "users", "promote", "remove"}
         superadmin = admins | {"demote"}
         for user, expected in (
@@ -1070,7 +1095,7 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "send"},
+            {"register", "login", "logout", "uptime", "info", "help", "send", "inbox"},
         )
 
     def test_help_for_an_admin_lists_admin_commands(self):
@@ -1078,8 +1103,8 @@ class ServerTest(unittest.TestCase):
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "send", "stop", "users",
-             "promote", "remove"},
+            {"register", "login", "logout", "uptime", "info", "help", "send", "inbox", "stop",
+             "users", "promote", "remove"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -1383,6 +1408,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("info")["status"], "ok")  # the session goes on
         stored = self.server.messages.inboxes["bob"]["unread"]
         self.assertEqual([(m["from"], m["text"]) for m in stored], [("alice", "Zażółć!")])
+        self.request("logout")
+        self.login("bob")
+        self.assertEqual(self.request("inbox")["data"], {"unread": 1, "read": []})
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

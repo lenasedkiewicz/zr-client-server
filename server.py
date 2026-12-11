@@ -139,6 +139,9 @@ class Server:
                 "send <username> <text>",
                 ACCESS_USER,
             ),
+            "inbox": (
+                self.cmd_inbox, "Shows your unread count and your read messages", ACCESS_USER,
+            ),
             "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
             "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
             "users": (
@@ -272,6 +275,10 @@ class Server:
         ):
             raise ValueError("Inbox is full or user does not exist")
         return {"message": f"Message sent to {recipient}"}
+
+    def cmd_inbox(self, args, session):
+        # Only ever the caller's own: no name is read from the request, so there is none to check.
+        return self.messages.summary(session["user"])
 
     def cmd_stop(self, args, session):
         self.running = False

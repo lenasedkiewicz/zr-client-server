@@ -63,3 +63,4 @@ Steps 1–7 of `PLAN.md` were built before the journal started and have no entri
 - 052 · 2026-12-10 · [Store private messages in their own file](052-message-store.md): separate stores keep failures contained; validate a file you wrote when you read it back; report a start-up error where the user is looking
 - 053 · 2026-12-11 · [Remove a user's messages with their account](053-remove-a-users-messages.md): two files, no transaction: order the writes so a crash leaves a harmless leftover, and clean it up at start; when undoing would be worse, go forward
 - 054 · 2026-12-11 · [Send private messages](054-send-private-messages.md): check text on the server before it reaches another user's terminal; one reply for two refusals, and what an accepted message still gives away
+- 055 · 2026-12-11 · [Show the inbox](055-show-the-inbox.md): the safest ID check is an ID you never accept; build replies from chosen fields, not by copying the record

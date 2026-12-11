@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from config import MAX_PRIVATE_MESSAGE_CHARS, MAX_UNREAD_MESSAGES
+from config import MAX_PRIVATE_MESSAGE_CHARS, MAX_UNREAD_MESSAGES, MESSAGE_PREVIEW_CHARS
 from messages import MessageStore, MessagesFileError
 from storage import StorageError
 
@@ -177,6 +177,42 @@ class DeliverTest(unittest.TestCase):
             with self.assertRaises(StorageError):
                 self.store.deliver("bob", "alice", "lost")
         self.assertEqual([m["text"] for m in self.store.inboxes["alice"]["unread"]], ["kept"])
+
+
+class SummaryTest(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.path = os.path.join(tmp_dir.name, "messages.json")
+        self.store = MessageStore(self.path)
+
+    def test_no_inbox_is_an_empty_summary(self):
+        self.assertEqual(self.store.summary("alice"), {"unread": 0, "read": []})
+        self.assertEqual(self.store.inboxes, {})  # looking creates nothing
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_unread_messages_are_only_counted(self):
+        self.store.inboxes["alice"] = inbox(unread=[message("bob", "secret"), message("carol")])
+        self.assertEqual(self.store.summary("alice"), {"unread": 2, "read": []})
+
+    def test_read_messages_are_listed_by_number(self):
+        self.store.inboxes["alice"] = inbox(4, read=[
+            message("bob", "Hi!", number=1),
+            message("carol", "Bye", number=3, sender_removed=True, extra="not shown"),
+        ])
+        sent = "2026-12-01T10:15:00"
+        self.assertEqual(self.store.summary("alice"), {"unread": 0, "read": [
+            {"number": 1, "from": "bob", "sent": sent, "preview": "Hi!"},
+            {"number": 3, "from": "carol", "sent": sent, "preview": "Bye", "sender_removed": True},
+        ]})
+
+    def test_only_a_longer_text_is_cut(self):
+        fits = "ż" * MESSAGE_PREVIEW_CHARS
+        self.store.inboxes["alice"] = inbox(3, read=[
+            message(text=fits, number=1), message(text=fits + "!", number=2),
+        ])
+        previews = [m["preview"] for m in self.store.summary("alice")["read"]]
+        self.assertEqual(previews, [fits, fits + "…"])
 
 
 class KeptMessagesTestCase(unittest.TestCase):

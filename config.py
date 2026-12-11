@@ -41,6 +41,8 @@ MESSAGES_FILE_MODE = USERS_FILE_MODE  # owner-only too: the messages are private
 MAX_PRIVATE_MESSAGE_CHARS = 255
 # Most unread messages one inbox holds; a sender to a full one is refused until some are read.
 MAX_UNREAD_MESSAGES = 5
+# How much of a read message `inbox` shows, in characters; a longer text is cut and gets "…".
+MESSAGE_PREVIEW_CHARS = 40
 
 # TLS (create the pair once with openssl - see README "Setup")
 TLS_CERT_FILE = "server.crt"

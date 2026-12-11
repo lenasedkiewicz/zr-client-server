@@ -274,7 +274,8 @@ Branch `feat/messages-send`.
 - **Done as:** three commits: the shared write, the store, then removal. Sent messages are
   kept and marked `"sender_removed": true`. If `messages.json` can't be saved, memory is
   *not* put back, since the account is already gone: `remove` replies `ok` with a warning.
-  **For 3.3 and 4.1:** replies must pass the mark on, and the client shows `bob (removed)`.
+  **For 3.3 and 4.1:** replies must pass the mark on (`inbox` does), and the client shows
+  `bob (removed)` (4.1).
 - **Commits:** `refactor: share the atomic JSON write between stores`,
   `feat: store private messages in their own file`,
   `feat: remove a user's messages with their account`
@@ -312,6 +313,10 @@ Branch `feat/messages-send`.
 - **Error paths:** an empty inbox is a normal reply, not an error.
 - **Test:** the reply contains only the caller's messages; unread texts are not shown
   before `read`.
+- **Done as:** `MessageStore.summary`, which picks the fields it returns. `inbox` takes the
+  name from the session and reads nothing from `args`. Texts are cut at 40 characters.
+  **For 4.1:** the client prints `ś` as `\u015b` (`json.dumps` escapes it); fix that when a
+  message's text is first shown.
 - **Commit:** `feat: show the unread count and read messages`
 
 ## Batch 4: reading and deleting messages
