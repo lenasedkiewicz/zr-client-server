@@ -430,13 +430,19 @@ Example: `git grep -n "skip" tests`
 
 - `-E`: extended regular expressions, so `|` means "or" without a backslash.
 - `-- <path>…`: search only these paths. The `--` stops git reading a path as a commit name.
+- `-i`: ignore case, so `undone` also finds `Undone`.
+- `':!<path>'` after `--`: leave a path out (an exclude pathspec, as in
+  [git diff](#git-diff-show-unstaged-changes)). In the batch 3 pre-review fixes,
+  `git grep -n -i "undone\|undo\b\|undoes\|put back\|StorageError" -- '*.py' '*.md' ':!docs/dev-journal' ':!tests'`
+  found every sentence that promised a failed save is undone, without the journal's history.
 
 Example: `git grep -n -E "two-file|Steps? 1.?7|config\.py:8" -- .claude docs/concepts README.md`
 finds the stale sentences of task 9.1 in one pass.
 
 PowerShell: the same command.
 
-*First used in 010; `-E` and `-- <path>` added in task 9.1*
+*First used in 010; `-E` and `-- <path>` added in task 9.1; `-i` and `':!<path>'` added with
+the batch 3 pre-review fixes*
 
 ### git log: list commits
 

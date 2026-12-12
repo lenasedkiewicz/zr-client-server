@@ -314,7 +314,9 @@ class Server:
         except ValueError as error:
             return {"status": "error", "command": name, "message": str(error)}
         except StorageError as error:
-            # The store has undone the change, so nothing happened and the session goes on.
+            # Every store method that can raise this here has undone its change, so nothing
+            # happened and the session goes on. MessageStore.forget_user doesn't undo, so
+            # cmd_remove catches its error itself: "Nothing was changed" would be untrue.
             # The details (the path, the OS error) are for the operator's log, not the reply.
             # Only the command name is logged: the request may carry a password.
             logger.warning("Could not save during '%s': %s", name, error)

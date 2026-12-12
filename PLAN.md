@@ -595,6 +595,11 @@ fix per commit.
   unrelated tests, and a test that sent a message would have written to it. Each of them now
   passes a store in its own temporary folder.
   Commit: `test: keep every test server off the real messages.json`.
+- **Docs drift:** the `StorageError` docstring promised that every store undoes its change
+  when a save fails, but `MessageStore.forget_user` deliberately doesn't (task 3.1). It now
+  says only that the file wasn't written, and points to each method. The `pre-review` skill's
+  file table had no row for `messages.py` or `storage.py`.
+  Commit: `docs: fix drift found by the batch 3 pre-review`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

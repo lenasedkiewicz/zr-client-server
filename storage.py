@@ -12,10 +12,12 @@ from config import ENCODING
 
 
 class StorageError(Exception):
-    """A store's file couldn't be written; the store has undone the change in memory.
+    """A store's file couldn't be written, so the file still holds the data from before.
 
-    Raised for any ``OSError`` while saving (a read-only file or folder, a full disk), which
-    stays available as ``__cause__``. Deliberately not a ``ValueError``: the server turns a
+    What happened in memory depends on the method that raised it, and its docstring says so:
+    most undo their change, ``MessageStore.forget_user`` deliberately doesn't. Raised for any
+    ``OSError`` while saving (a read-only file or folder, a full disk), which stays available
+    as ``__cause__``. Deliberately not a ``ValueError``: the server turns a
     ``ValueError``'s message into a reply, and this message names a file path.
     """
 

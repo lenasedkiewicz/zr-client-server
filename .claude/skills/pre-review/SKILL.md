@@ -44,8 +44,8 @@ For code that no item below covers, ask the three questions a server always rais
 |---|---|
 | `server.py`, `protocol.py` | A, B, C, D, E, F, I, J |
 | `client.py` | A, B, C, D |
-| `run.py` | A, B (the probe), D, E, K (it opens the users file too) |
-| `users.py`, `throttle.py`, `admin_setup.py` | A, B, D, E, F, I, J, K |
+| `run.py` | A, B (the probe), D, E, K (it opens the users and messages files too) |
+| `users.py`, `messages.py`, `storage.py`, `throttle.py`, `admin_setup.py` | A, B, D, E, F, I, J, K |
 | `tests/` | C, D |
 | `config.py` | G (is every constant used? does it state its unit?), E5 |
 | docs, skills, `PLAN.md`, `README.md` | H |
