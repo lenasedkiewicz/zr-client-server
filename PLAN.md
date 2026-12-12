@@ -600,6 +600,11 @@ fix per commit.
   says only that the file wasn't written, and points to each method. The `pre-review` skill's
   file table had no row for `messages.py` or `storage.py`.
   Commit: `docs: fix drift found by the batch 3 pre-review`.
+- **A refused `send` had no control question** (C3). The network test checked the same
+  session, not a new client. A deliberately broken server (a refused message closes the
+  listener) was caught only by the cleanup's `stop_server`, which skips its connection when
+  the server thread has died. The test now ends with `assert_server_still_serves()`.
+  Commit: `test: check that a new client is served after a refused send`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

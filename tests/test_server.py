@@ -1420,6 +1420,10 @@ class ServerTest(unittest.TestCase):
         self.request("logout")
         self.login("bob")
         self.assertEqual(self.request("inbox")["data"], {"unread": 1, "read": []})
+        # The control question: the refusal ended nothing, not even for the next client. The
+        # cleanup's stop_server connects too, but only while the server thread is alive.
+        self.disconnect()
+        self.assert_server_still_serves()
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

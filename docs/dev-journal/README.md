@@ -65,3 +65,4 @@ Steps 1–7 of `PLAN.md` were built before the journal started and have no entri
 - 054 · 2026-12-11 · [Send private messages](054-send-private-messages.md): check text on the server before it reaches another user's terminal; one reply for two refusals, and what an accepted message still gives away
 - 055 · 2026-12-11 · [Show the inbox](055-show-the-inbox.md): the safest ID check is an ID you never accept; build replies from chosen fields, not by copying the record
 - 056 · 2026-12-12 · [Tests own their messages file](056-tests-own-their-messages-file.md): a parameter with a default that reads from disk isolates nothing if a test forgets to pass it
+- 057 · 2026-12-12 · [The control question after a refused send](057-control-question-after-a-refused-send.md): a mutant the suite caught by accident, in a cleanup guarded by a race; assert what you mean to test

@@ -1618,10 +1618,19 @@ flaky: run it many times and compare the results.
 
 Example: `for i in $(seq 10); do python -m unittest tests.test_server.ServerTest.test_client_reset_does_not_stop_server 2>&1 | grep -a -E "^(OK|FAILED)"; done`
 
-PowerShell: `foreach ($i in 1..10) { python -c "…" 2>$null; if ($?) { break } }`,
-`Start-Sleep -Seconds 1`.
+`<cmd> && echo passed || echo failed` prints one word per run: `&&` runs when `<cmd>`
+succeeded, `||` when it didn't. Gotcha: `||` also runs if the `echo` after `&&` fails, so
+keep the middle command one that can't. `> /dev/null 2>&1` hides all of `<cmd>`'s output,
+so only the words are printed.
 
-*First used in 003; `seq` and `$(…)` added in 009*
+Example (057): `for i in 1 2 3 4 5 6 7 8; do python "$S/mutate_send.py" <repo> > /dev/null 2>&1 && echo "run $i: passed" || echo "run $i: failed"; done`
+(does a test catch a deliberately broken server every time?)
+
+PowerShell: `foreach ($i in 1..10) { python -c "…" 2>$null; if ($?) { break } }`,
+`Start-Sleep -Seconds 1`. For the one-word result:
+`foreach ($i in 1..8) { python $S\mutate_send.py <repo> *> $null; if ($LASTEXITCODE -eq 0) { "run ${i}: passed" } else { "run ${i}: failed" } }`.
+
+*First used in 003; `seq` and `$(…)` added in 009; `&& … ||` added in 057*
 
 ### timeout: stop a command that runs too long
 
