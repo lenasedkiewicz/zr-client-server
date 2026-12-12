@@ -189,9 +189,10 @@ class HandleRequestTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
         now = [100.0]  # fake clock: the test moves it, nothing sleeps
-        server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY),
-                        clock=lambda: now[0])
+        server = Server(port=0, users=users, messages=messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY), clock=lambda: now[0])
         self.addCleanup(server.close)
         now[0] = 3725.5
         response = server.handle_request({"command": "uptime"}, {"user": "alice"})
@@ -693,9 +694,11 @@ class ServerCloseTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         self.users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        self.messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
 
     def make_server(self):
-        server = Server(port=0, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        server = Server(port=0, users=self.users, messages=self.messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)  # safe even if the test closed it already
         return server
 
@@ -737,7 +740,8 @@ class ServerCloseTest(unittest.TestCase):
         with mock.patch.object(socket.socket, "bind", side_effect=OSError("bind failed")), \
                 mock.patch.object(socket.socket, "close", autospec=True, side_effect=real_close) as close:
             with self.assertRaises(OSError):
-                Server(port=0, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+                Server(port=0, users=self.users, messages=self.messages,
+                       tls_context=make_server_context(TEST_CERT, TEST_KEY))
         close.assert_called_once()
         self.assert_closed(close.call_args.args[0])
 
@@ -749,9 +753,11 @@ class PortExclusivityTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         self.users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        self.messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
 
     def make_server(self, port=0):
-        server = Server(port=port, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        server = Server(port=port, users=self.users, messages=self.messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)
         return server
 
@@ -905,7 +911,9 @@ class DroppedClientLoggingTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        self.server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        self.server = Server(port=0, users=users, messages=messages,
+                             tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(self.server.close)
         self.server.running = True  # handle_client loops only while the server runs
 
@@ -1066,6 +1074,7 @@ class ServerTest(unittest.TestCase):
 
     def test_listening_is_set_only_while_serving(self):
         server = Server(port=0, users=UserStore(self.users_path, iterations=1_000),
+                        messages=MessageStore(os.path.join(self.tmp_dir.name, "messages.json")),
                         tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.assertFalse(server.listening.is_set())  # bound, but listen() not called yet
         thread = threading.Thread(target=server.serve_forever, daemon=True)

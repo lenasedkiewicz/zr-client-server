@@ -19,7 +19,7 @@ from unittest import mock
 import run
 from client import make_client_context
 from config import HOST, MAX_MESSAGE_SIZE
-from messages import MessagesFileError
+from messages import MessageStore, MessagesFileError
 from server import Server, make_server_context
 from users import StorageError, UserStore, UsersFileError
 
@@ -377,7 +377,9 @@ class ProbeServerTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        server = Server(port=0, users=users, messages=messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

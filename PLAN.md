@@ -585,6 +585,17 @@ clean; three doc passages and one test name had drifted.
   did: a regular admin doesn't see `demote`.
   Commit: `docs: fix drift found by the batch 2 pre-review`.
 
+## Step 22 — fixes from the batch 3 pre-review
+`pre-review` on `feat/messages-send` (the message store, `send`, `inbox`), 2026-12-12. One
+fix per commit.
+
+- **Tests read the real `messages.json`** (important). Seven tests built a `Server` without
+  `messages=`, so its default `MessageStore()` opened `messages.json` in the folder the suite
+  ran from: the project folder, with the real private messages. A broken file there failed 21
+  unrelated tests, and a test that sent a message would have written to it. Each of them now
+  passes a store in its own temporary folder.
+  Commit: `test: keep every test server off the real messages.json`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.

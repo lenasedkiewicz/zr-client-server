@@ -41,6 +41,11 @@ On Windows the command is `python` (or the launcher `py`). On macOS and Linux it
 finds every `test*.py` in the `tests` folder and runs it.
 
 - `discover <dir>`: the folder to search for tests.
+- `discover -s <dir>`: the same folder, named with a flag. Use it with an absolute path to run
+  the suite from **another** folder, so that relative paths (such as the default
+  `messages.json`) point there instead of at the project. The repo's modules must still be
+  importable: add [PYTHONPATH](#pythonpath-extra-folders-to-import-from). In 056 this ran the
+  suite from a scratchpad folder holding a broken `messages.json`.
 - `<module>.<Class>.<test>`: run a single test instead, e.g.
   `tests.test_server.ServerTest.test_users_file_is_owner_only`.
 - Several targets in one run: list modules and/or classes separated by spaces, e.g.
@@ -55,10 +60,11 @@ finds every `test*.py` in the `tests` folder and runs it.
 Example: `python -m unittest discover tests`,
 `python -m unittest -v tests.test_server.ServerTest.test_users_file_is_owner_only`,
 `python -m unittest -v tests.test_protocol tests.test_server.HandleRequestTest tests.test_server.VersionTest`,
-`python -m unittest -k malformed -k too_long tests.test_client`
+`python -m unittest -k malformed -k too_long tests.test_client`,
+`PYTHONPATH="D:/Programming/zr-client-server" python -m unittest discover -s "D:/Programming/zr-client-server/tests"`
 
 *First used in 001; single test and `-v` added in 004; several modules/classes added in 013;
-`-k` added in 025*
+`-k` added in 025; `-s` added in 056*
 
 ### python -c: run a one-line program
 
@@ -1147,6 +1153,19 @@ PowerShell: `Set-Location D:\Programming\zr-client-server` (alias `cd`). Variabl
 `$SP = "…"` and `$SP`. Windows PowerShell 5.1 has no `&&`; use `cmd1; if ($?) { cmd2 }`.
 
 *First used in 012*
+
+### echo: print text, or write it to a file
+
+`echo <text>` prints the text and a newline. `echo <text> > <file>` ⚠️ **overwrites** the file
+with it (a single `>`; `>>` appends). Safe for a new scratch file, never for one you care about.
+
+Example: `echo "not json" > "$S/cwd/messages.json"`: a broken messages file in a scratchpad
+folder, for a test run that must not touch the project's real one.
+
+PowerShell: `Set-Content -Encoding utf8 <file> "not json"` (`echo` there is an alias of
+`Write-Output`, and `>` may write UTF-16 in Windows PowerShell 5.1).
+
+*First used in 056*
 
 ### cat: print or append to files
 
