@@ -45,5 +45,9 @@ class LoginThrottle:
             self.locked_until[username] = self.clock() + self.lockout_seconds
 
     def record_success(self, username):
+        self.forget(username)
+
+    def forget(self, username):
+        """Drop the count and any lockout, e.g. for a removed account whose name is free again."""
         self.failures.pop(username, None)
         self.locked_until.pop(username, None)

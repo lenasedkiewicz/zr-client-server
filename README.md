@@ -111,11 +111,12 @@ Repeat password:
 Admin created: root
 ```
 
-This first admin is the **superadmin**: its record has `"protected": true`, and later
-steps let it demote other admins while nobody can demote or remove it. A `users.json` from
-before this flag existed is upgraded on the next start: the server marks its admin and says
-so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited file has several
-admins and none is protected, the first one in the file is marked, with a warning.
+This first admin is the **superadmin**: its record has `"protected": true`. It is the only
+account that can `demote` other admins, and nothing in the app can demote or remove it. A
+`users.json` from before this flag existed is upgraded on the next start: the server marks
+its admin and says so (`Marked admin 'root' as protected (superadmin)`). If a hand-edited
+file has several admins and none is protected, the first one in the file is marked, with a
+warning.
 
 Later starts skip this. Create the admin with the server stopped: the server reads
 `users.json` only when it starts, and its next save would overwrite changes made meanwhile.
@@ -153,12 +154,17 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
 | `stop`   | admin | Stops both the server and the client |
+| `promote <username>` | admin | Makes a user an admin |
+| `demote <username>` | superadmin | Makes an admin a regular user; never the superadmin |
+| `remove <username>` | admin | Deletes a regular user's account; never an admin |
 | `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
 
-Access levels: **public** works without logging in, **user** needs any account, and
-**admin** needs an account whose role in `users.json` is `admin`. The server checks the
-level before every command and reads the role on every request, so a role change counts at
-once. Hiding a command from `help` is only for convenience: the check is what protects it.
+Access levels: **public** works without logging in, **user** needs any account,
+**admin** needs an account whose role in `users.json` is `admin`, and **superadmin** needs
+the admin marked `"protected": true`. Only the superadmin can demote, so one admin account
+can't take the role away from all the others. The server checks the level before every
+command and reads the role on every request, so a role change counts at once. Hiding a
+command from `help` is only for convenience: the check is what protects it.
 
 ## Protocol
 
@@ -236,9 +242,10 @@ saved: each user gets a random salt and the file keeps a PBKDF2-HMAC-SHA256 hash
 (mode `0o600`). Usernames are 3–32 letters, digits or `_`; passwords need at least
 8 characters, of any kind that UTF-8 can encode. (An emoji works in the client, but not at
 the admin prompt on Windows, which splits it in two and refuses it.) Each account has a
-role, `user` (everyone who registers) or `admin` (created on first start), and the first
-admin is also `"protected": true` (see "First use"). Only an admin may run admin commands
-such as `stop` (see "Commands").
+role, `user` (everyone who registers) or `admin` (created on first start, or made from a user
+with `promote`), and the first admin is also `"protected": true` (see "First use"). Only an
+admin may run admin commands such as `stop` or `remove` (a regular user's account only), and
+only that first admin, the superadmin, may `demote` an admin back to `user` (see "Commands").
 
 The login belongs to the connection: the server keeps `{"user": ...}` for each connected
 client and forgets it when the client disconnects. A wrong password and an unknown username
@@ -280,9 +287,9 @@ Most values live in `config.py`, under the names given here.
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
-| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`), and the list never includes hashes or salts | `server.py`, `users.py` |
-| Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count | `throttle.py` |
-| Who may run what | An access level per command (public, user, admin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing. Only an admin can `stop` the server | `server.py`, `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
+| Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
+| Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
 | Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
 | A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
@@ -315,8 +322,15 @@ Most values live in `config.py`, under the names given here.
   `register` with a taken name still gets the usual reply (nothing needs saving), and a free
   one gets "could not save". Saying "the account is ready" when it wasn't saved would be
   wrong, so the leak lasts as long as the fault, which the server log shows.
+- **Any admin can make more admins**, and only the superadmin can take the role away
+  (`demote`). Nothing in the app can demote the superadmin: if that account is lost or
+  stolen, stop the server and edit `users.json` (the `role` and `"protected"` fields).
+- **A removed name is free again.** Anyone may `register` it, and the data is keyed by
+  name, so whatever was left under it would go to the new owner. `remove` deletes the
+  account and its login count, which is all there is per user today; messages (planned)
+  must be deleted with it.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
-  in or ran `stop`.
+  in, or ran `stop`, `promote`, `demote` or `remove`.
 
 ## Project structure
 
@@ -338,7 +352,7 @@ zr-client-server/
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
-│   └── test_users.py  # loading and saving users.json when something goes wrong
+│   └── test_users.py  # the users.json store: broken files, failed saves, promote, demote, remove
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building
