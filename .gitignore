@@ -23,8 +23,8 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# User accounts (password hashes - never commit)
-users.json
+# User accounts (password hashes - never commit), with the .tmp of a save and any .bak copy
+users.json*
 
 # TLS certificate and private key (generated locally - never commit the real key)
 /server.crt

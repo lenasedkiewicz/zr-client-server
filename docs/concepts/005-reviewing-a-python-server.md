@@ -111,11 +111,15 @@ question to check:
   file. Nothing limits how many accounts one client creates.
 - **Area 3:** `users.py:65`. `register` answers "User already exists: <name>", while
   `login` takes care to hide which usernames exist (`server.py:111`, `users.py:84`). The
-  two endpoints disagree. Also `cmd_stop` (`server.py:121`): any logged-in user may stop
-  the server (already planned as task 9.2 and step 13).
+  two endpoints disagree (*fixed in step 18: `register` now gives one reply for both, and
+  README "Security assumptions" records the leak that remains*). Also `cmd_stop`
+  (`server.py:121`): any logged-in user may stop the server (already planned as task 9.2
+  and step 13; *fixed in step 19, task 1.1: `stop` is admin-only*).
 - **Area 6:** `users.py:35`. `_load` handles a missing file but not an invalid one, and
   `verify_password` (`users.py:88`) reads `record["hash"]`, `["salt"]` and `["iterations"]`
-  from that file. A damaged file is a traceback at start-up or a `KeyError` during login.
+  from that file. A damaged file is a traceback at start-up or a `KeyError` during login
+  (*fixed in step 20: `_load` checks the file's shape and the server refuses to start with
+  a message naming the file and the bad account*).
   The write side is already done well: owner-only temporary file, then `os.replace`
   (`users.py:42`).
 - **Area 7:** `run.py` and `server.py` each build a `UserStore` on the same file, and both

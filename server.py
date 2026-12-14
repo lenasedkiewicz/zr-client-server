@@ -1,7 +1,8 @@
 """TCP server with user accounts that answers commands with JSON.
 
-A new connection starts logged out: only the commands marked ``requires_login=False``
-(help, register, login) work until the client logs in.
+Every command has an access level: ``public`` (help, register, login), ``user`` (any
+logged-in account) or ``admin``. A new connection starts logged out, so only the public
+commands work until the client logs in.
 
 Every connection is wrapped in TLS; the server refuses to start without a certificate.
 """
@@ -15,14 +16,16 @@ import sys
 import threading
 import time
 
-from admin_setup import ensure_admin
+from admin_setup import BROKEN_FILE_HINT, SAVE_FAILED_HINT, ensure_admin
 from config import (
     CLIENT_IDLE_TIMEOUT,
     HOST,
     LOG_FORMAT,
     LOG_LEVEL,
+    MAX_LISTED_USERS,
     MAX_MESSAGE_SIZE,
     PORT,
+    ROLE_ADMIN,
     SERVER_CREATED,
     SERVER_VERSION,
     TLS_CERT_FILE,
@@ -31,12 +34,17 @@ from config import (
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from throttle import LoginThrottle
-from users import UserStore
+from users import StorageError, UserExistsError, UserStore, UsersFileError
 
 logger = logging.getLogger(__name__)
 # Importing this module must stay silent: without a handler here, Python's last-resort
 # handler would print warnings to stderr in anything that imports it (the tests).
 logger.addHandler(logging.NullHandler())
+
+# Who may run a command. Only these three grant anything: any other value denies.
+ACCESS_PUBLIC = "public"  # anyone, logged in or not
+ACCESS_USER = "user"  # any logged-in account
+ACCESS_ADMIN = "admin"  # a logged-in account whose stored role is admin
 
 OPENSSL_COMMAND = (
     'MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes '
@@ -101,16 +109,46 @@ class Server:
             # The caller never gets a Server to close, so the half-built socket is ours to close.
             self.sock.close()
             raise
-        # name -> (handler, description, requires_login)
+        # name -> (handler, description, access level)
         self.commands = {
-            "register": (self.cmd_register, "Creates a user account: register <username>", False),
-            "login": (self.cmd_login, "Logs in to an account: login <username>", False),
-            "logout": (self.cmd_logout, "Logs out of the current account", True),
-            "uptime": (self.cmd_uptime, "Returns how long the server has been running", True),
-            "info": (self.cmd_info, "Returns the server version and its creation date", True),
-            "help": (self.cmd_help, "Returns the list of commands you can use now", False),
-            "stop": (self.cmd_stop, "Stops both the server and the client", True),
+            "register": (
+                self.cmd_register, "Creates a user account: register <username>", ACCESS_PUBLIC,
+            ),
+            "login": (self.cmd_login, "Logs in to an account: login <username>", ACCESS_PUBLIC),
+            "logout": (self.cmd_logout, "Logs out of the current account", ACCESS_USER),
+            "uptime": (
+                self.cmd_uptime, "Returns how long the server has been running", ACCESS_USER,
+            ),
+            "info": (
+                self.cmd_info, "Returns the server version and its creation date", ACCESS_USER,
+            ),
+            "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
+            "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
+            "users": (
+                self.cmd_users,
+                f"Lists accounts with their role (the first {MAX_LISTED_USERS}, and the total)",
+                ACCESS_ADMIN,
+            ),
         }
+
+    def may_run(self, level, session):
+        """Return True if the session may run a command with access level ``level``.
+
+        The only place that decides access: ``handle_request`` enforces it and ``help``
+        lists with it, so the two can't disagree. Deny by default: a level not handled
+        here grants nothing. The role is looked up in the store on every call, not kept
+        in the session, so a role change counts on the caller's next request.
+        """
+        if level == ACCESS_PUBLIC:
+            return True
+        user = session["user"]
+        if user is None:
+            return False
+        if level == ACCESS_USER:
+            return True
+        if level == ACCESS_ADMIN:
+            return self.users.role_of(user) == ROLE_ADMIN
+        return False
 
     def cmd_uptime(self, args, session):
         seconds = self.clock() - self.start_time
@@ -123,16 +161,21 @@ class Server:
         return {"version": SERVER_VERSION, "created": SERVER_CREATED}
 
     def cmd_help(self, args, session):
-        logged_in = session["user"] is not None
         return {
             name: description
-            for name, (_, description, requires_login) in self.commands.items()
-            if logged_in or not requires_login
+            for name, (_, description, level) in self.commands.items()
+            if self.may_run(level, session)
         }
 
     def cmd_register(self, args, session):
-        self.users.create_user(args.get("username"), args.get("password"))
-        return {"message": f"User created: {args['username']}"}
+        username = args.get("username")
+        try:
+            self.users.create_user(username, args.get("password"))
+        except UserExistsError:
+            # Same reply as a new account: a client can't use register to test which
+            # usernames exist, just as login gives one error for both cases.
+            pass
+        return {"message": f"If '{username}' was free, the account is ready. Log in to continue."}
 
     def cmd_login(self, args, session):
         if session["user"] is not None:
@@ -154,6 +197,11 @@ class Server:
         username, session["user"] = session["user"], None
         return {"message": f"Logged out {username}"}
 
+    def cmd_users(self, args, session):
+        accounts = self.users.list_accounts()
+        # Capped so the reply always fits in one message (MAX_LISTED_USERS in config.py).
+        return {"total": len(accounts), "users": accounts[:MAX_LISTED_USERS]}
+
     def cmd_stop(self, args, session):
         self.running = False
         return {"message": "Server stopping"}
@@ -171,17 +219,31 @@ class Server:
         name = request["command"].strip().lower()
         if name not in self.commands:
             return {"status": "error", "message": f"Unknown command: {name}"}
-        handler, _, requires_login = self.commands[name]
-        if requires_login and session["user"] is None:
-            return {
-                "status": "error",
-                "command": name,
-                "message": "Login required: use 'login <username>' or 'register <username>'",
-            }
+        handler, _, level = self.commands[name]
+        if not self.may_run(level, session):
+            if session["user"] is None:
+                # Logged out: logging in is the useful advice, whatever the level.
+                message = "Login required: use 'login <username>' or 'register <username>'"
+            elif level == ACCESS_ADMIN:
+                message = "Admin only"
+            else:
+                message = "Permission denied"  # an unknown level: refused, and not "admin only"
+            return {"status": "error", "command": name, "message": message}
         try:
             data = handler(args, session)
         except ValueError as error:
             return {"status": "error", "command": name, "message": str(error)}
+        except StorageError as error:
+            # The store has undone the change, so nothing happened and the session goes on.
+            # The details (the path, the OS error) are for the operator's log, not the reply.
+            # Only the command name is logged: the request may carry a password.
+            logger.warning("Could not save the users file during '%s': %s", name, error)
+            return {
+                "status": "error",
+                "command": name,
+                "message": "The server could not save the change. Nothing was changed; "
+                           "try again later",
+            }
         return {"status": "ok", "command": name, "data": data}
 
     def handle_client(self, conn, addr):
@@ -363,8 +425,16 @@ def main():
               "in the project folder:")
         print(f"  {OPENSSL_COMMAND}")
         sys.exit(1)
+    # Loaded before binding, and in its own try: an unreadable users file is an OSError too,
+    # which the bind error handling below would report as a port problem.
     try:
-        server = Server(host=HOST, port=PORT, tls_context=tls_context)
+        users = UserStore()
+    except UsersFileError as error:
+        print(error)
+        print(BROKEN_FILE_HINT)
+        sys.exit(1)
+    try:
+        server = Server(host=HOST, port=PORT, users=users, tls_context=tls_context)
     except OSError as error:
         # bind() failed. Compare the error code, not the text: the OS message is localised
         # (and 10048 on Windows is errno.EADDRINUSE there, so one check covers both systems).
@@ -380,6 +450,11 @@ def main():
             ensure_admin(server.users)
         except RuntimeError as error:  # no terminal to ask in (e.g. started in the background)
             print(error)
+            sys.exit(1)
+        except StorageError as error:
+            # Refuse to start: a server that can't save users.json fails at its first register.
+            print(error)
+            print(SAVE_FAILED_HINT)
             sys.exit(1)
         except (KeyboardInterrupt, EOFError):
             print("\nAdmin setup cancelled - server not started")

@@ -26,14 +26,14 @@ and `.gitignore`.
 ## Step 2 — project structure
 ```
 zr-client-server/
-├── server.py      # TCP server
-├── client.py      # interactive TCP client
+├── server.py      # TLS server (TCP + TLS since step 10)
+├── client.py      # interactive TLS client
 ├── run.py         # launcher: starts server + client together (step 7)
-├── config.py      # HOST, PORT, ENCODING, SERVER_VERSION, SERVER_CREATED
+├── config.py      # shared settings and limits; read the file for the current list
 ├── protocol.py    # send_message / receive_message helpers (shared by both sides)
 ├── users.py       # UserStore: accounts with salted PBKDF2 hashes in users.json (steps 8–9, 11)
 ├── throttle.py    # LoginThrottle: temporary lockout after failed logins (step 12)
-├── admin_setup.py # ensure_admin: create the first admin on first start (step 13)
+├── admin_setup.py # ensure_admin: first admin on first start (step 13), protected (step 19)
 ├── .github/workflows/tests.yml  # CI: tests on Linux + Windows (step 17)
 ├── tests/
 │   ├── certs/           # test-only TLS certificates (step 10)
@@ -41,7 +41,8 @@ zr-client-server/
 │   ├── test_client.py   # client errors and timeouts, with mocks (step 16, batch 7)
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
-│   └── test_server.py   # unittest (stdlib) end-to-end tests
+│   ├── test_server.py   # unittest (stdlib) end-to-end tests
+│   └── test_users.py    # loading and saving users.json when something goes wrong (step 20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -249,7 +250,8 @@ Every command except `help`, `register` and `login` requires a logged-in user.
   it to every handler, so closing the connection logs the user out. No tokens are needed
   because TCP keeps the connection open (unlike stateless HTTP).
 - **No username enumeration:** unknown user and wrong password give the same message, and
-  `verify_password` runs a dummy hash for unknown users so response times match.
+  `verify_password` runs a dummy hash for unknown users so response times match. Step 18
+  extends this to `register`.
 - **Client:** the prompt shows the logged-in user (`alice> `).
 - **Next hardening:** TLS (done in step 10), lockout after failed logins (done in step 12).
 
@@ -330,7 +332,11 @@ passwords offline.
 - **Test:** after `register`, `stat.S_IMODE(os.stat(path).st_mode) == 0o600`; skipped on
   Windows, run under WSL/Linux.
 - **Known gaps:** an existing `0o644` file is fixed on its next save; a stale
-  `users.json.tmp` left by a crash keeps its old mode.
+  `users.json.tmp` left by a crash keeps its old mode. *(Step 16, task 9.2)* On Windows the
+  file gets its folder's ACL, which is owner-only only inside the user profile. This repo on
+  `D:\` gives `Authenticated Users` modify rights to `users.json` and `server.key`
+  (`icacls`). The README "Security assumptions" section records this. A fix is still to be
+  decided, because the stdlib can't set ACLs.
 - **Commit:** `feat: create users file with owner-only permissions`.
 
 ## Step 12 — lock out logins after repeated failures
@@ -381,7 +387,7 @@ of authority, like Django's `createsuperuser` or Jenkins' first-run setup.
 - **Rejected:** "first registered user becomes admin" (anyone could win that race).
 - **Known gaps:** the server reads `users.json` only at startup, so editing it while the
   server runs is lost on the server's next save; the role is stored but not used yet.
-- **Next:** `promote <username>` and admin-only commands (e.g. `stop`).
+- **Next:** `promote <username>` and admin-only commands (e.g. `stop`), planned in Step 19.
 - **Commit:** `feat: create an admin account on first start`.
 
 ## Step 14 — versioning (`config.py`)
@@ -470,21 +476,117 @@ would break the tests they're meant to run, so the tests move to a clean machine
 - **README:** status badge, CI note, and the antivirus symptom with its fixes.
 - **Commit:** `ci: run the test suite on GitHub Actions (Linux and Windows)`.
 
+## Step 18 — register doesn't reveal existing usernames
+Found by the batch 9 pre-review (checklist item J1). `login` hid which usernames exist, but
+`register` answered "User already exists: <name>", so the hiding was worth nothing.
+
+- **`users.py`:** `create_user` hashes the password *before* the existence check, so a
+  taken name costs the same PBKDF2 work as a free one. A taken name raises
+  `UserExistsError`, a `ValueError` subclass.
+- **`server.py`:** `cmd_register` catches `UserExistsError` and gives the reply of a new
+  account: "If '<name>' was free, the account is ready. Log in to continue." Format and
+  password-length errors stay: they don't depend on which accounts exist.
+- **`admin_setup.py`:** unchanged. The operator at the server's terminal is trusted and
+  still sees "User already exists".
+- **Tests:** the same reply for a taken and a free name, with the old password still valid;
+  the hash runs once for a taken name (counted with a mock, not timed); the store still
+  raises `UserExistsError`.
+- **Known gap:** register, then log in, still tells whether a name was taken. That is the
+  price of chosen, unique usernames. README "Security assumptions" records it.
+- **Commit:** `fix: give the same register reply whether or not the name is taken`.
+
+## Step 19 — user management, roles and private messages
+The task's next requirements: user management; two enforced roles (`admin` may do
+everything, `user` only their own data); private messages of up to 255 characters, with an
+unread inbox of 5 whose sender is told when it is full. Full plan:
+[`docs/plans/002-users-roles-messages.md`](docs/plans/002-users-roles-messages.md).
+
+- **Shape:** 4 batches of 3 tasks: roles that are enforced (`feat/roles`), account
+  management for admins, sending messages, reading and deleting them. One batch = one
+  branch = one PR; one task = one commit through `learn-by-commit`.
+- **Decisions (2026-12-01):** the first admin is a protected superadmin (a flag, not a third
+  role); only the superadmin demotes admins, and no admin can be removed; admins can't read
+  messages; messages live in their own git-ignored `messages.json`; the limit counts
+  characters; reading moves a message to a numbered read list (max 10), and `delete <n>` or
+  `delete all` clears it; a full inbox and an unknown recipient get one reply, "Inbox is
+  full or user does not exist", so Step 18 still holds.
+- **Out of scope:** `passwd`, notifications, encryption at rest, concurrent clients.
+- **Version:** new features, so the last batch bumps to `0.2.0-alpha`.
+- **Commit:** `docs: plan user management, roles and private messages (step 19)`.
+
+## Step 20 — fixes from the batch 1 pre-review
+`pre-review` on `feat/roles`, plus one crash it missed because it was outside the diff.
+One fix per commit, test first.
+
+- **A failed save stops the server** (critical, existed before batch 1). `_save`'s
+  `OSError` escaped `handle_request`, which runs outside the `try` in `handle_client`, so
+  one failed `register` closed the listening socket. Now `_save` raises `StorageError` (not
+  a `ValueError`: its message has a path), `create_user` and `mark_superadmin` undo their
+  change in memory, and `handle_request` logs a warning (command name only) and replies
+  "The server could not save the change". The session and the server go on. Known gap:
+  while saves fail, `register` answers a taken name as usual and a free one with the error.
+  Commit: `fix: keep serving when the users file can't be saved`.
+- **A failed save at start-up ends in a traceback** (important, made more likely by task
+  1.2, which writes the file on every start with an older `users.json`). `server.main` and
+  `run.start_server` catch `StorageError` from `ensure_admin`, print it with
+  `SAVE_FAILED_HINT` and exit (1 and 2). The server refuses to start rather than fail at
+  its first `register`. `ensure_admin`'s docstring now says what it writes and raises.
+  Commit: `fix: explain a users file that can't be saved at start-up`.
+- **Docs drift:** concept 005 still said any logged-in user may `stop`; the `users` help
+  text promised "every" account; the project trees didn't mention the superadmin.
+  Commit: `docs: fix drift found by the batch 1 pre-review`.
+- **A broken `users.json` is a traceback, or a `KeyError` at login** (existed before
+  batch 1). `_load` trusted the file. It now raises `UsersFileError` (chained to the
+  original error) for a file that can't be read, isn't UTF-8 JSON, isn't an object, or has
+  a record without a hex `salt` and `hash` and a positive whole `iterations`. `role` and
+  `protected` aren't checked: odd values grant nothing. `server.main` loads the store
+  before binding, so an unreadable file is no longer reported as a port problem; both entry
+  points print the error and `BROKEN_FILE_HINT` and exit (1 and 2).
+  Commit: `fix: refuse to start with a broken users file`.
+- **The users file check had two gaps** (second pre-review, 2026-12-08). An `iterations` too
+  large for PBKDF2 loaded, then stopped the server at that account's login; deeply nested
+  JSON raised `RecursionError`, at load or (about 1,500 levels) only at the next save.
+  `_load` now refuses all of these with `UsersFileError`: `iterations` may be at most
+  `MAX_PBKDF2_ITERATIONS` (6,000,000, so a login still ends within the client's
+  `REPLY_TIMEOUT`), and a record may not hold lists or objects.
+  Commit: `fix: refuse a users file with huge iterations or deep nesting`.
+- **A failed save left password hashes behind** (second pre-review, 2026-12-08).
+  `users.json.tmp` stayed on disk and wasn't git-ignored. `_save` now deletes it on any
+  failure, Ctrl+C included, and `.gitignore` covers `users.json*`: a killed process can't
+  clean up, and an operator's `users.json.bak` holds the same hashes.
+  Commit: `fix: don't leave password hashes behind after a failed save`.
+- **An unusable password got an internal error** (second pre-review, 2026-12-08). A lone
+  surrogate made `encode` raise `UnicodeEncodeError`, a `ValueError`, so its text became the
+  reply, and a login skipped the lockout counter. `create_user` now refuses such a password,
+  and `verify_password` treats it as wrong.
+  Commit: `fix: reject a password that can't be encoded with a clear message`.
+- **Docs drift** (second pre-review): the launcher told everyone to type `stop`, and checks 5
+  and 7 below didn't know which commands are admin-only.
+  Commit: `docs: fix drift found by the second pre-review`.
+- **Dead record checks** (second pre-review): `_load` guarantees that every record is an
+  object, so the later `isinstance(record, dict)` checks and the test for one are gone.
+  Commit: `refactor: drop record checks that loading already guarantees`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
-3. Type `stop` → both processes exit cleanly.
+3. Log in as the admin and type `stop` → both processes exit cleanly.
 4. `python -m unittest discover tests` → all pass. *(step 17)* The GitHub Actions run for
    the branch is green on all four jobs.
 5. `python run.py` → a server window opens and the client prompt appears in the current
-   terminal; `stop` closes both. Run `python run.py` again while a server is already
+   terminal; `stop` as the admin closes both. Run `python run.py` again while a server is already
    running → it reuses that server instead of starting a second one.
 6. In the client: `register alice` → password prompts do not echo what you type; a
-   mismatch is rejected locally; `register alice` again → "User already exists";
+   mismatch is rejected locally; `register alice` again → the same reply as the first time
+   *(step 18)*, and `login alice` with the second password fails;
    `users.json` contains a salt and hash, not the password.
 7. Logged out: `help` lists only `help`, `register`, `login`; `uptime` → "Login required".
    `login alice` with a wrong password → "Invalid username or password"; with the right
-   one → prompt becomes `alice> ` and `help` lists every command. `logout` → back to `> `.
+   one → prompt becomes `alice> ` and `help` leaves out the admin commands.
+   *(step 19)* `stop` as `alice` → "Admin only", and the session goes on (`info` works).
+   `users` as `alice` → "Admin only"; as the admin → every account with its role, the
+   admin `"protected": true`, and no `hash` or `salt`.
+   `logout` → back to `> `.
 8. *(step 10)* Without `server.crt`/`server.key` the server refuses to start and prints the
    `openssl` command. With them, client and server work as before; a capture (Wireshark on
    the loopback adapter) shows TLS records, not JSON or the password. `python run.py` still
@@ -493,9 +595,16 @@ would break the tests they're meant to run, so the tests move to a clean machine
    right password, says "Too many failed logins, try again in N s"; reconnecting doesn't
    help; after a minute the right password works.
 10. *(step 13)* With no admin in `users.json` (e.g. move it away), `python server.py` asks
-    for an admin username and password before listening; the record has `"role": "admin"`.
-    The next start asks nothing. `python run.py` asks in the current terminal, then opens
-    the server window. Ctrl+C at the prompt → "Admin setup cancelled", server not started.
+    for an admin username and password before listening; the record has `"role": "admin"`
+    and *(step 19)* `"protected": true`. The next start asks nothing. Delete the
+    `"protected"` line by hand and start again → "Marked admin '<name>' as protected
+    (superadmin)", and the line is back. `python run.py` asks in the current terminal, then
+    opens the server window. Ctrl+C at the prompt → "Admin setup cancelled", server not
+    started.
+11. *(step 20)* With the server running, create a folder named `users.json.tmp` next to
+    `users.json` (every save now fails). `register bob` → "The server could not save the
+    change…", the server log shows a warning, and `info` still works. Remove the folder:
+    `register bob` works.
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.
