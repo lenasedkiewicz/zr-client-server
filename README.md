@@ -416,7 +416,15 @@ zr-client-server/
 │   ├── test_messages.py  # the messages.json store: broken files, a restart, removed users
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
-│   ├── test_server.py
+│   ├── support.py     # what the server tests share: certificates, base classes
+│   ├── test_admin_commands.py  # users, promote, demote, remove
+│   ├── test_bad_clients.py     # bad lines, silent or vanished clients
+│   ├── test_message_commands.py  # send and inbox
+│   ├── test_requests.py        # request shape, access levels, register and login
+│   ├── test_server.py  # end to end: commands over TLS, stop, logging
+│   ├── test_server_accounts.py   # accounts and the lockout over a real connection
+│   ├── test_server_lifecycle.py  # the listening socket
+│   ├── test_server_main.py       # start-up errors
 │   ├── test_storage.py  # the atomic write: a failed save leaves no temporary file
 │   └── test_users.py  # the users.json store: broken files, promote, demote, remove
 ├── docs/

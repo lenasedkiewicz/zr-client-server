@@ -44,7 +44,15 @@ zr-client-server/
 │   ├── test_messages.py # the messages.json store: broken files, a restart, removed users (step 19, task 3.1)
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
-│   ├── test_server.py   # unittest (stdlib) end-to-end tests
+│   ├── support.py       # shared by the server tests: test certificates, base classes (step 23)
+│   ├── test_admin_commands.py   # users, promote, demote, remove, without sockets (step 23)
+│   ├── test_bad_clients.py      # bad lines, silent, vanished or non-TLS clients (step 23)
+│   ├── test_message_commands.py # send and inbox, without sockets (step 23)
+│   ├── test_requests.py         # request shape, access levels, register/login handlers (step 23)
+│   ├── test_server.py   # end to end: version, commands over TLS, stop, logging
+│   ├── test_server_accounts.py  # register, login, lockout over a real connection (step 23)
+│   ├── test_server_lifecycle.py # the listening socket: closed, never shared (step 23)
+│   ├── test_server_main.py      # server.main(): failed start-ups give one message (step 23)
 │   ├── test_storage.py  # the atomic write: failed saves leave no temporary file (step 19, task 3.1)
 │   └── test_users.py    # the users.json store: broken files, promote, demote, remove (steps 19-20)
 ├── PLAN.md
@@ -605,6 +613,24 @@ fix per commit.
   listener) was caught only by the cleanup's `stop_server`, which skips its connection when
   the server thread has died. The test now ends with `assert_server_still_serves()`.
   Commit: `test: check that a new client is served after a refused send`.
+
+## Step 23 — split long files for readability
+Several files had grown past what fits in one read (about 150 lines is the point to look,
+not a rule). Each split is a move: no behaviour and no test changes, and the suite must run
+the same tests with the same results before and after. A file that is long but does one
+job (`users.py`, `messages.py`, `client.py`) stays whole. Branch `refactor/split-long-files`,
+stacked on `feat/messages-send`. One commit per task.
+
+- **23.1** `tests/test_server.py` (1556 lines, 7 classes) split by subject into
+  `test_requests`, `test_admin_commands`, `test_message_commands` (handlers, no sockets),
+  `test_server_accounts`, `test_bad_clients`, `test_server_lifecycle`, `test_server_main`
+  and a shorter `test_server`. The fixtures they share move to `tests/support.py`:
+  `HandlerTestCase` and `NetworkTestCase`, imported as `tests.support`.
+  Commit: `refactor: split test_server.py into files by subject`.
+- **23.2** `server.py`: command handlers, access levels and `handle_request` move to
+  `commands.py`; `Server` keeps sockets, TLS, sessions and `main`.
+- **23.3** `tests/test_run.py`: launcher tests apart from probe and wait tests.
+- **23.4** `run.py`: `ServerState`, `probe_server` and `wait_for_*` move to `launcher_probe.py`.
 
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.

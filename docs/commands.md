@@ -47,10 +47,10 @@ finds every `test*.py` in the `tests` folder and runs it.
   importable: add [PYTHONPATH](#pythonpath-extra-folders-to-import-from). In 056 this ran the
   suite from a scratchpad folder holding a broken `messages.json`.
 - `<module>.<Class>.<test>`: run a single test instead, e.g.
-  `tests.test_server.ServerTest.test_users_file_is_owner_only`.
+  `tests.test_server_accounts.AccountsOverNetworkTest.test_users_file_is_owner_only`.
 - Several targets in one run: list modules and/or classes separated by spaces, e.g.
-  `tests.test_protocol tests.test_server.HandleRequestTest`. Handy for running only the fast
-  unit tests without the end-to-end class.
+  `tests.test_protocol tests.test_requests`. Handy for running only the fast unit tests
+  without the end-to-end ones.
 - `-v`: verbose; print each test name with `ok`, `FAIL` or `skipped '<reason>'`.
 - `-k <pattern>`: run only the tests whose full name contains `<pattern>` (or matches it, if
   it has `*`). Repeat `-k` to select several. In 025 this ran every new client test except
@@ -58,8 +58,8 @@ finds every `test*.py` in the `tests` folder and runs it.
   aborted the whole run.
 
 Example: `python -m unittest discover tests`,
-`python -m unittest -v tests.test_server.ServerTest.test_users_file_is_owner_only`,
-`python -m unittest -v tests.test_protocol tests.test_server.HandleRequestTest tests.test_server.VersionTest`,
+`python -m unittest -v tests.test_server_accounts.AccountsOverNetworkTest.test_users_file_is_owner_only`,
+`python -m unittest -v tests.test_protocol tests.test_requests tests.test_server.VersionTest`,
 `python -m unittest -k malformed -k too_long tests.test_client`,
 `PYTHONPATH="D:/Programming/zr-client-server" python -m unittest discover -s "D:/Programming/zr-client-server/tests"`
 
@@ -1502,7 +1502,13 @@ PowerShell has no process substitution: `Compare-Object (git diff e872f44^ e872f
 prints nothing when they match. (`^` needs no quoting in PowerShell; it is special only in
 cmd.exe.)
 
-*First used in 028*
+The plain form compares two files: `diff <file1> <file2>`. Lines only in the first are
+printed with `<`, lines only in the second with `>`. Example (058, proving a move of tests
+lost none): save each run's test names and results, sorted, then
+`diff "$S/b.txt" "$S/a.txt" && echo "same tests, same results"`. PowerShell:
+`Compare-Object (Get-Content b.txt) (Get-Content a.txt)`, or `fc.exe b.txt a.txt`.
+
+*First used in 028; two files added in 058*
 
 ### comm -12: lines two sorted lists share
 
@@ -1529,9 +1535,14 @@ merges *adjacent* duplicates, which is why `sort` comes first.
 Example: `python -m unittest tests.test_server 2>&1 | grep -E "^(Ran|OK|FAILED)|AttributeError" | sort | uniq -c`
 (36 identical `AttributeError` lines become one line with the count 36)
 
-PowerShell: `… | Group-Object | Select-Object Count, Name`.
+- `sort -n`: numeric order, so `9` comes before `10` (plain `sort` compares text, and puts
+  `10` first). Example (058): `wc -l tests/*.py | sort -n`, the test files from shortest to
+  longest, with the total last.
 
-*First used in 011*
+PowerShell: `… | Group-Object | Select-Object Count, Name`. For `sort -n`, sort objects by a
+number: `Get-ChildItem tests/*.py | Sort-Object { (Get-Content $_).Count }`.
+
+*First used in 011; `-n` added in 058*
 
 ### icacls: show who may open a file (Windows)
 
@@ -1667,6 +1678,10 @@ undo it.
   without backslashes. Example (032, as a filter): `… | sed -E 's/ \(tests[^)]*\)//'`
   deletes unittest's ` (tests.module.Class.test)` suffix, where `\(` is a literal
   parenthesis.
+- `\1`, `\2` in the replacement: what the first and second `( … )` group matched. With `-E`,
+  `( … )` is a group and `\(` a literal parenthesis. Example (058, as a filter): reduce
+  `test_x (tests.test_server.ServerTest.test_x) ... ok` to `test_x ok`:
+  `sed -E 's/^(test_[a-z0-9_]+) .* \.\.\. ([a-z]+)$/\1 \2/'`.
 - ⚠️ In GNU sed's basic regex, `\|` means "or", so `s/a\|b/…/` matches `a` *or* `b`. It is not
   a literal `|`, which needs no backslash. Mixing them up can match an empty string and
   scramble the line, so check the result with `sed -n '<N>p'` and fix it with `git diff`.
@@ -1682,7 +1697,7 @@ leaves files alone. Example: `git show HEAD:server.py | sed 's/old/new/' > serve
 afterwards. PowerShell: `(git show HEAD:server.py) -replace 'old','new' | Set-Content
 -Encoding utf8 server.py`.
 
-*First used in 001; filter form added in 005; `g` and `;` added in 008; `/pattern/d` added in 017; `-e` added in the lifecycle-2 merge; `-E` added in 032*
+*First used in 001; filter form added in 005; `g` and `;` added in 008; `/pattern/d` added in 017; `-e` added in the lifecycle-2 merge; `-E` added in 032; `\1` added in 058*
 
 ### heredoc: multi-line input to a command
 

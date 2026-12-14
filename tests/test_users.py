@@ -108,7 +108,7 @@ class FailedSaveTest(unittest.TestCase):
 
 
 class PromoteTest(unittest.TestCase):
-    """What ``promote`` writes to the file; who may call it is tested in ``test_server``."""
+    """What ``promote`` writes to the file; who may call it is tested in ``test_admin_commands``."""
 
     def setUp(self):
         tmp_dir = tempfile.TemporaryDirectory()
@@ -156,7 +156,7 @@ class PromoteTest(unittest.TestCase):
 
 
 class DemoteTest(unittest.TestCase):
-    """What ``demote`` writes to the file; who may call it is tested in ``test_server``."""
+    """What ``demote`` writes to the file; who may call it is tested in ``test_admin_commands``."""
 
     def setUp(self):
         tmp_dir = tempfile.TemporaryDirectory()
