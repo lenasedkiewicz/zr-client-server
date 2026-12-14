@@ -32,6 +32,13 @@ def build_request(line):
     """
     name, *params = line.split()
     name = name.lower()
+    if name == "send":
+        # Split again, twice at most: the rest is the text, with the spaces inside it kept.
+        parts = line.split(maxsplit=2)
+        if len(parts) != 3:
+            print("Usage: send <username> <text>")
+            return None
+        return {"command": name, "args": {"username": parts[1], "text": parts[2].rstrip()}}
     if name not in USERNAME_COMMANDS:
         return {"command": line}
     if len(params) != 1:

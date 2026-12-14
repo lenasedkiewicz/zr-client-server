@@ -92,7 +92,7 @@ codes are the launcher's own, from before the client starts:
 
 | Code | Meaning |
 |------|---------|
-| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
+| 2 | the launcher couldn't start or reach a server: a missing or unusable `server.crt`, no terminal for the admin prompt, end of input at it, a `users.json` it can't read, use or save, a `messages.json` it can't read or use, the server didn't start within 5 s, another program has the port, or the server is busy with another client |
 | 130 | Ctrl+C anywhere outside the client: at the admin prompt, while checking or starting the server, or while stopping it. A background server is stopped first |
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
@@ -153,10 +153,12 @@ Passwords are typed without being shown. Until you log in, only `help`, `registe
 | `logout` | user | Logs out of the current account |
 | `uptime` | user | Returns how long the server has been running |
 | `info`   | user | Returns the server version and its creation date |
+| `send <username> <text>` | user | Sends a private message of 1–255 printable characters to a user |
+| `inbox`  | user | Shows how many unread messages you have, and the start of each read one |
 | `stop`   | admin | Stops both the server and the client |
 | `promote <username>` | admin | Makes a user an admin |
 | `demote <username>` | superadmin | Makes an admin a regular user; never the superadmin |
-| `remove <username>` | admin | Deletes a regular user's account; never an admin |
+| `remove <username>` | admin | Deletes a regular user's account and inbox; never an admin |
 | `users`  | admin | Lists every account with its role and whether it is protected (the first 200, with the total) |
 
 Access levels: **public** works without logging in, **user** needs any account,
@@ -231,6 +233,19 @@ Response (`users`, as an admin; hashes and salts are never included):
 {"status": "ok", "command": "users", "data": {"total": 2, "users": [{"username": "root", "role": "admin", "protected": true}, {"username": "alice", "role": "user", "protected": false}]}}
 ```
 
+Request and refusal (`send`; an unknown user and a full inbox get this same reply):
+
+```json
+{"command": "send", "args": {"username": "bob", "text": "Hi!"}}
+{"status": "error", "command": "send", "message": "Inbox is full or user does not exist"}
+```
+
+Response (`inbox`; a longer text is cut and ends with `…`):
+
+```json
+{"status": "ok", "command": "inbox", "data": {"unread": 2, "read": [{"number": 1, "from": "bob", "sent": "2026-12-11T10:15:00", "preview": "Hi there!"}]}}
+```
+
 `users` lists at most `MAX_LISTED_USERS` (200) accounts in file order, so the reply stays
 well under the 64 KiB message limit; `total` counts them all.
 
@@ -261,6 +276,42 @@ are cleared when the server restarts.
 
 Passwords travel inside the TLS connection, so a packet capture sees only ciphertext.
 
+## Private messages
+
+Messages are kept in `messages.json` (git-ignored) next to the server, apart from
+`users.json`: saving a message never rewrites the file with the password hashes. Like
+`users.json`, it is created readable only by its owner on Linux and macOS, written
+atomically, and read only when the server starts. Each user who has received something has
+an inbox there: the unread messages, the read ones with their numbers, and the next number
+to hand out. The commands that read and delete messages are still being built (Step 19 in
+`PLAN.md`).
+
+`send bob Hi there!` sends the rest of the line as one text, with the spaces inside it kept.
+The text must have 1–255 characters (`MAX_PRIVATE_MESSAGE_CHARS`), counted as characters, so
+`ą` is one. Every character must be printable: control characters, tabs, line breaks and
+invisible ones are refused. That also rules out non-breaking spaces and emoji joined from
+several, such as family emoji; simple emoji work. An inbox holds at most 5 unread messages
+(`MAX_UNREAD_MESSAGES`). When it is full, the sender gets "Inbox is full or user does not
+exist" and the message isn't stored. You may write to yourself. The time saved with a message
+is the server's local clock.
+
+`inbox` shows your own messages only, and takes no name, so nobody can ask for another user's
+inbox, admins included. Unread messages are only counted. Each read one is listed with its
+number, sender, time and first 40 characters (`MESSAGE_PREVIEW_CHARS`), and with
+`"sender_removed": true` if the sender's account was removed.
+
+A `messages.json` the server can't use (not readable, not JSON, or with an inbox that isn't
+valid) stops the start-up with a message naming the file and the first bad inbox, and
+`python run.py` checks it before the admin prompt. Fix or restore the file, or move it away
+to start with no messages.
+
+`remove` deletes the user's inbox with the account. Messages that user sent stay with the
+people who received them, marked `"sender_removed": true`, so they can't be mistaken for
+messages from someone who registers the name later. `users.json` is saved first. If the
+server stops before it saves `messages.json`, the next start finishes the job: it drops
+whatever is kept for names without an account and prints those names. If that clean-up can't be
+saved, the server prints the error and exits with code 1.
+
 ## Security assumptions
 
 This is the server's threat model: who it trusts, what it protects, and the gaps it knowingly
@@ -286,12 +337,14 @@ Most values live in `config.py`, under the names given here.
 |------|-----|-------|
 | Passwords and replies in transit | TLS 1.2 or newer: the server sets `minimum_version` in `server.py`, and the client gets the same minimum from `ssl.create_default_context` (the default since Python 3.10). The client trusts only `server.crt`, so another program on the port can't pose as the server | `client.py`, `server.py` |
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
-| The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py` |
+| The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py`, `storage.py` |
+| The messages file | Apart from the hashes, created owner-only (`MESSAGES_FILE_MODE`) on Linux and macOS, and git-ignored (`messages.json*`) | `messages.py`, `storage.py`, `.gitignore` |
 | Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
 | Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
-| Logs | Requests are never logged, because `login` and `register` carry passwords | `server.py` |
-| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `server.py`, `.gitignore` |
+| What one user can print in another's terminal | Only printable characters are stored, checked by the server when a message is sent and again when `messages.json` is loaded. So a message can't carry escape codes that clear the screen or fake a prompt. The sender's name comes from the login, never from the request | `messages.py`, `server.py` |
+| Logs | Requests are never logged, because `login` and `register` carry passwords and `send` carries a private text | `server.py` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `storage.py`, `server.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
@@ -310,6 +363,12 @@ Most values live in `config.py`, under the names given here.
   one login failure, which the lockout counts. Only a sign-up confirmed out of band (an
   emailed link, say) closes this fully. A new account also writes `users.json`, which a
   taken name skips: milliseconds, against the much longer hashing time.
+- **`send` can confirm that a name exists.** An unknown name and a full inbox get the same
+  reply, but a message that is accepted proves that the account exists, to any logged-in user.
+  It can't be avoided while a sender must be told that the inbox is full. The time taken (only
+  an accepted message writes the file) tells nothing the reply doesn't.
+- **Anyone can fill an inbox.** Five messages from one user block everyone else until the
+  owner reads some. There is no limit per sender and no way to block one.
 - **`register` has no rate limit.** One client can create accounts, or test names as above,
   as fast as the password hashing allows.
 - **On Windows the file modes don't apply.** `users.json` and `server.key` get their folder's
@@ -327,8 +386,11 @@ Most values live in `config.py`, under the names given here.
   stolen, stop the server and edit `users.json` (the `role` and `"protected"` fields).
 - **A removed name is free again.** Anyone may `register` it, and the data is keyed by
   name, so whatever was left under it would go to the new owner. `remove` deletes the
-  account and its login count, which is all there is per user today; messages (planned)
-  must be deleted with it.
+  account, its login count and its inbox, and marks the messages it sent. One gap is left,
+  because the two files can't be saved in one step: if `messages.json` isn't saved, the name
+  is registered again, and the server stops before any later save of that file works, then
+  after the restart the new owner has the old inbox. `remove` warns the admin when that save
+  fails, and the log names the error.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
   in, or ran `stop`, `promote`, `demote` or `remove`.
 
@@ -343,16 +405,20 @@ zr-client-server/
 ├── protocol.py    # send/receive JSON message helpers
 ├── users.py       # user accounts with salted password hashes
 ├── throttle.py    # temporary lockout after failed logins
+├── messages.py    # private messages: each user's unread and read messages
+├── storage.py     # the atomic, owner-only JSON write the stores share
 ├── admin_setup.py # creates the first admin (the protected superadmin) on first start
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
 ├── tests/
 │   ├── certs/         # test-only certificates (never use them elsewhere)
 │   ├── test_admin_setup.py
 │   ├── test_client.py
+│   ├── test_messages.py  # the messages.json store: broken files, a restart, removed users
 │   ├── test_protocol.py
 │   ├── test_run.py    # the launcher, with mocks (no real windows)
 │   ├── test_server.py
-│   └── test_users.py  # the users.json store: broken files, failed saves, promote, demote, remove
+│   ├── test_storage.py  # the atomic write: a failed save leaves no temporary file
+│   └── test_users.py  # the users.json store: broken files, promote, demote, remove
 ├── docs/
 │   ├── dev-journal/   # one learning entry per commit
 │   ├── concepts/      # concept notes from questions asked while building

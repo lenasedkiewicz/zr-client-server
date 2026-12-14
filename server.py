@@ -24,6 +24,8 @@ from config import (
     LOG_LEVEL,
     MAX_LISTED_USERS,
     MAX_MESSAGE_SIZE,
+    MAX_PRIVATE_MESSAGE_CHARS,
+    MESSAGES_FILE,
     PORT,
     ROLE_ADMIN,
     SERVER_CREATED,
@@ -31,6 +33,12 @@ from config import (
     TLS_CERT_FILE,
     TLS_HANDSHAKE_TIMEOUT,
     TLS_KEY_FILE,
+)
+from messages import (
+    BROKEN_MESSAGES_HINT,
+    MESSAGES_SAVE_FAILED_HINT,
+    MessageStore,
+    MessagesFileError,
 )
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from throttle import LoginThrottle
@@ -73,6 +81,7 @@ class Server:
         host=HOST,
         port=PORT,
         users=None,
+        messages=None,
         tls_context=None,
         login_throttle=None,
         max_message_size=MAX_MESSAGE_SIZE,
@@ -86,6 +95,7 @@ class Server:
         self.max_message_size = max_message_size
         self.idle_timeout = idle_timeout
         self.users = users if users is not None else UserStore()
+        self.messages = messages if messages is not None else MessageStore()
         self.login_throttle = login_throttle if login_throttle is not None else LoginThrottle()
         # Built before binding, so a missing certificate never leaves a socket open.
         self.tls_context = tls_context if tls_context is not None else make_server_context()
@@ -122,6 +132,15 @@ class Server:
             ),
             "info": (
                 self.cmd_info, "Returns the server version and its creation date", ACCESS_USER,
+            ),
+            "send": (
+                self.cmd_send,
+                f"Sends a private message (up to {MAX_PRIVATE_MESSAGE_CHARS} characters): "
+                "send <username> <text>",
+                ACCESS_USER,
+            ),
+            "inbox": (
+                self.cmd_inbox, "Shows your unread count and your read messages", ACCESS_USER,
             ),
             "help": (self.cmd_help, "Returns the list of commands you can use now", ACCESS_PUBLIC),
             "stop": (self.cmd_stop, "Stops both the server and the client", ACCESS_ADMIN),
@@ -230,9 +249,36 @@ class Server:
         username = args.get("username")
         self.users.remove(username)
         # Only after the account is gone: anyone may register the name now, and a new owner
-        # must not start locked out or part-way to a lockout.
+        # must not start locked out or part-way to a lockout, or find old messages.
         self.login_throttle.forget(username)
+        # users.json was saved first, so a crash here leaves only messages with no account,
+        # which the next start drops (MessageStore.drop_orphans).
+        try:
+            self.messages.forget_user(username)
+        except StorageError as error:
+            # Not "nothing was changed": the account is gone. The store has dropped the data
+            # in memory anyway, and its next save that works writes the file without it.
+            logger.warning("Removed an account, but could not save the messages file: %s", error)
+            return {"message": f"{username} has been removed. Their messages could not be "
+                               "deleted from disk yet; they will be at the next save"}
         return {"message": f"{username} has been removed"}
+
+    def cmd_send(self, args, session):
+        # The text first: its errors must not depend on whether the recipient exists.
+        text = args.get("text")
+        self.messages.check_text(text)
+        recipient = args.get("username")
+        # One reply for both, so a refusal doesn't tell an unknown name from a full inbox.
+        # (A message that is accepted does confirm the name: README "Known gaps".)
+        if not self.users.exists(recipient) or not self.messages.deliver(
+            session["user"], recipient, text
+        ):
+            raise ValueError("Inbox is full or user does not exist")
+        return {"message": f"Message sent to {recipient}"}
+
+    def cmd_inbox(self, args, session):
+        # Only ever the caller's own: no name is read from the request, so there is none to check.
+        return self.messages.summary(session["user"])
 
     def cmd_stop(self, args, session):
         self.running = False
@@ -268,10 +314,12 @@ class Server:
         except ValueError as error:
             return {"status": "error", "command": name, "message": str(error)}
         except StorageError as error:
-            # The store has undone the change, so nothing happened and the session goes on.
+            # Every store method that can raise this here has undone its change, so nothing
+            # happened and the session goes on. MessageStore.forget_user doesn't undo, so
+            # cmd_remove catches its error itself: "Nothing was changed" would be untrue.
             # The details (the path, the OS error) are for the operator's log, not the reply.
             # Only the command name is logged: the request may carry a password.
-            logger.warning("Could not save the users file during '%s': %s", name, error)
+            logger.warning("Could not save during '%s': %s", name, error)
             return {
                 "status": "error",
                 "command": name,
@@ -459,8 +507,8 @@ def main():
               "in the project folder:")
         print(f"  {OPENSSL_COMMAND}")
         sys.exit(1)
-    # Loaded before binding, and in its own try: an unreadable users file is an OSError too,
-    # which the bind error handling below would report as a port problem.
+    # Loaded before binding, each in its own try: an unreadable users or messages file is an
+    # OSError too, which the bind error handling below would report as a port problem.
     try:
         users = UserStore()
     except UsersFileError as error:
@@ -468,7 +516,15 @@ def main():
         print(BROKEN_FILE_HINT)
         sys.exit(1)
     try:
-        server = Server(host=HOST, port=PORT, users=users, tls_context=tls_context)
+        messages = MessageStore()
+    except MessagesFileError as error:
+        print(error)
+        print(BROKEN_MESSAGES_HINT)
+        sys.exit(1)
+    try:
+        server = Server(
+            host=HOST, port=PORT, users=users, messages=messages, tls_context=tls_context
+        )
     except OSError as error:
         # bind() failed. Compare the error code, not the text: the OS message is localised
         # (and 10048 on Windows is errno.EADDRINUSE there, so one check covers both systems).
@@ -493,6 +549,16 @@ def main():
         except (KeyboardInterrupt, EOFError):
             print("\nAdmin setup cancelled - server not started")
             sys.exit(1)
+        try:
+            dropped = messages.drop_orphans(users.users)
+        except StorageError as error:
+            # Refuse to start, as for users.json: the next remove would fail the same way.
+            print(error)
+            print(MESSAGES_SAVE_FAILED_HINT)
+            sys.exit(1)
+        if dropped:  # left by a crash inside remove, between its two saves
+            print(f"{MESSAGES_FILE}: dropped what was kept for accounts that no longer exist: "
+                  + ", ".join(dropped))
         server.serve_forever()
 
 

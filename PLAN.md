@@ -33,16 +33,20 @@ zr-client-server/
 ├── protocol.py    # send_message / receive_message helpers (shared by both sides)
 ├── users.py       # UserStore: accounts with salted PBKDF2 hashes in users.json (steps 8–9, 11)
 ├── throttle.py    # LoginThrottle: temporary lockout after failed logins (step 12)
+├── messages.py    # MessageStore: unread and read messages in messages.json (step 19, task 3.1)
+├── storage.py     # write_json_atomic + StorageError, shared by the stores (step 19, task 3.1)
 ├── admin_setup.py # ensure_admin: first admin on first start (step 13), protected (step 19)
 ├── .github/workflows/tests.yml  # CI: tests on Linux + Windows (step 17)
 ├── tests/
 │   ├── certs/           # test-only TLS certificates (step 10)
 │   ├── test_admin_setup.py
 │   ├── test_client.py   # client errors and timeouts, with mocks (step 16, batch 7)
+│   ├── test_messages.py # the messages.json store: broken files, a restart, removed users (step 19, task 3.1)
 │   ├── test_protocol.py # framing, without sockets (step 16, task 2.2)
 │   ├── test_run.py      # launcher clean-up, with mocks (step 16, batch 8)
 │   ├── test_server.py   # unittest (stdlib) end-to-end tests
-│   └── test_users.py    # the users.json store: broken files, failed saves, promote, demote, remove (steps 19-20)
+│   ├── test_storage.py  # the atomic write: failed saves leave no temporary file (step 19, task 3.1)
+│   └── test_users.py    # the users.json store: broken files, promote, demote, remove (steps 19-20)
 ├── PLAN.md
 ├── README.md
 └── .gitignore
@@ -512,7 +516,8 @@ unread inbox of 5 whose sender is told when it is full. Full plan:
   messages; messages live in their own git-ignored `messages.json`; the limit counts
   characters; reading moves a message to a numbered read list (max 10), and `delete <n>` or
   `delete all` clears it; a full inbox and an unknown recipient get one reply, "Inbox is
-  full or user does not exist", so Step 18 still holds.
+  full or user does not exist". (Task 3.2: that hides names only when a message is refused;
+  an accepted one confirms the name. README "Known gaps" records it.)
 - **Out of scope:** `passwd`, notifications, encryption at rest, concurrent clients.
 - **Version:** new features, so the last batch bumps to `0.2.0-alpha`.
 - **Commit:** `docs: plan user management, roles and private messages (step 19)`.
@@ -580,6 +585,27 @@ clean; three doc passages and one test name had drifted.
   did: a regular admin doesn't see `demote`.
   Commit: `docs: fix drift found by the batch 2 pre-review`.
 
+## Step 22 — fixes from the batch 3 pre-review
+`pre-review` on `feat/messages-send` (the message store, `send`, `inbox`), 2026-12-12. One
+fix per commit.
+
+- **Tests read the real `messages.json`** (important). Seven tests built a `Server` without
+  `messages=`, so its default `MessageStore()` opened `messages.json` in the folder the suite
+  ran from: the project folder, with the real private messages. A broken file there failed 21
+  unrelated tests, and a test that sent a message would have written to it. Each of them now
+  passes a store in its own temporary folder.
+  Commit: `test: keep every test server off the real messages.json`.
+- **Docs drift:** the `StorageError` docstring promised that every store undoes its change
+  when a save fails, but `MessageStore.forget_user` deliberately doesn't (task 3.1). It now
+  says only that the file wasn't written, and points to each method. The `pre-review` skill's
+  file table had no row for `messages.py` or `storage.py`.
+  Commit: `docs: fix drift found by the batch 3 pre-review`.
+- **A refused `send` had no control question** (C3). The network test checked the same
+  session, not a new client. A deliberately broken server (a refused message closes the
+  listener) was caught only by the cleanup's `stop_server`, which skips its connection when
+  the server thread has died. The test now ends with `assert_server_still_serves()`.
+  Commit: `test: check that a new client is served after a refused send`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
@@ -628,6 +654,18 @@ clean; three doc passages and one test name had drifted.
     `users.json` (every save now fails). `register bob` → "The server could not save the
     change…", the server log shows a warning, and `info` still works. Remove the folder:
     `register bob` works.
+12. *(step 19, task 3.1)* Register `bob`, stop the server, and save this as `messages.json`:
+    `{"ghost": {"next_number": 1, "unread": [], "read": []}, "bob": {"next_number": 1,
+    "unread": [], "read": []}}`. `python server.py` → "messages.json: dropped what was kept
+    for accounts that no longer exist: ghost". As the admin, `remove bob` → "bob has been
+    removed", and `messages.json` is `{}`. Change the file to `[]` and start again → the
+    server refuses, naming `messages.json`. Delete the file afterwards.
+13. *(step 19, task 3.2)* Register `alice` and `bob`. As `alice`: `send bob` → a usage line;
+    `send bob Cześć,  Bob!` → "Message sent to bob", and `messages.json` has the text with
+    both spaces (`ś` and `ć` are stored as `\u015b` and `\u0107`). Send four more, and the
+    sixth → "Inbox is full or user does not exist"; `send nobody hi` → the same reply.
+    `inbox` as `bob` → `"unread": 5` and an empty `"read"` list; as `alice` → `"unread": 0`.
+    Logged out → "Login required".
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

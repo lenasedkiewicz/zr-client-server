@@ -41,6 +41,11 @@ On Windows the command is `python` (or the launcher `py`). On macOS and Linux it
 finds every `test*.py` in the `tests` folder and runs it.
 
 - `discover <dir>`: the folder to search for tests.
+- `discover -s <dir>`: the same folder, named with a flag. Use it with an absolute path to run
+  the suite from **another** folder, so that relative paths (such as the default
+  `messages.json`) point there instead of at the project. The repo's modules must still be
+  importable: add [PYTHONPATH](#pythonpath-extra-folders-to-import-from). In 056 this ran the
+  suite from a scratchpad folder holding a broken `messages.json`.
 - `<module>.<Class>.<test>`: run a single test instead, e.g.
   `tests.test_server.ServerTest.test_users_file_is_owner_only`.
 - Several targets in one run: list modules and/or classes separated by spaces, e.g.
@@ -55,10 +60,11 @@ finds every `test*.py` in the `tests` folder and runs it.
 Example: `python -m unittest discover tests`,
 `python -m unittest -v tests.test_server.ServerTest.test_users_file_is_owner_only`,
 `python -m unittest -v tests.test_protocol tests.test_server.HandleRequestTest tests.test_server.VersionTest`,
-`python -m unittest -k malformed -k too_long tests.test_client`
+`python -m unittest -k malformed -k too_long tests.test_client`,
+`PYTHONPATH="D:/Programming/zr-client-server" python -m unittest discover -s "D:/Programming/zr-client-server/tests"`
 
 *First used in 001; single test and `-v` added in 004; several modules/classes added in 013;
-`-k` added in 025*
+`-k` added in 025; `-s` added in 056*
 
 ### python -c: run a one-line program
 
@@ -360,6 +366,7 @@ Example: `git add users.py server.py docs/dev-journal/001-register-user-accounts
 
 - `-F -`: read the commit message from stdin (used with a heredoc for multi-line messages).
 - `-m "<msg>"`: give the message inline (one paragraph per `-m`).
+- `-q`: quiet; don't print the summary of changed files (052).
 
 PowerShell: `git commit -m @'<multi-line message>'@`, with the closing `'@` at column 0.
 
@@ -423,13 +430,19 @@ Example: `git grep -n "skip" tests`
 
 - `-E`: extended regular expressions, so `|` means "or" without a backslash.
 - `-- <path>…`: search only these paths. The `--` stops git reading a path as a commit name.
+- `-i`: ignore case, so `undone` also finds `Undone`.
+- `':!<path>'` after `--`: leave a path out (an exclude pathspec, as in
+  [git diff](#git-diff-show-unstaged-changes)). In the batch 3 pre-review fixes,
+  `git grep -n -i "undone\|undo\b\|undoes\|put back\|StorageError" -- '*.py' '*.md' ':!docs/dev-journal' ':!tests'`
+  found every sentence that promised a failed save is undone, without the journal's history.
 
 Example: `git grep -n -E "two-file|Steps? 1.?7|config\.py:8" -- .claude docs/concepts README.md`
 finds the stale sentences of task 9.1 in one pass.
 
 PowerShell: the same command.
 
-*First used in 010; `-E` and `-- <path>` added in task 9.1*
+*First used in 010; `-E` and `-- <path>` added in task 9.1; `-i` and `':!<path>'` added with
+the batch 3 pre-review fixes*
 
 ### git log: list commits
 
@@ -1123,9 +1136,11 @@ Example (030: did a test run write to `users.json`?):
 `ls -l --time-style=full-iso users.json` → size 2 (`{}`), last changed 2026-10-08, so no.
 
 PowerShell: `Get-ChildItem` (`-Recurse` for `-R`). For one file's size and time:
-`Get-Item users.json | Select-Object Length, LastWriteTime`.
+`Get-Item users.json | Select-Object Length, LastWriteTime`. `Get-ChildItem -Name` prints
+only the names, one per line, like plain `ls` (051: `Get-ChildItem docs\dev-journal -Name`
+to find the next free entry number).
 
-*First used in 001; `-l`, `--time-style` added in 030*
+*First used in 001; `-l`, `--time-style` added in 030; `Get-ChildItem -Name` added in 051*
 
 ### cd / VAR=value: change directory, set a shell variable
 
@@ -1144,6 +1159,19 @@ PowerShell: `Set-Location D:\Programming\zr-client-server` (alias `cd`). Variabl
 `$SP = "…"` and `$SP`. Windows PowerShell 5.1 has no `&&`; use `cmd1; if ($?) { cmd2 }`.
 
 *First used in 012*
+
+### echo: print text, or write it to a file
+
+`echo <text>` prints the text and a newline. `echo <text> > <file>` ⚠️ **overwrites** the file
+with it (a single `>`; `>>` appends). Safe for a new scratch file, never for one you care about.
+
+Example: `echo "not json" > "$S/cwd/messages.json"`: a broken messages file in a scratchpad
+folder, for a test run that must not touch the project's real one.
+
+PowerShell: `Set-Content -Encoding utf8 <file> "not json"` (`echo` there is an alias of
+`Write-Output`, and `>` may write UTF-16 in Windows PowerShell 5.1).
+
+*First used in 056*
 
 ### cat: print or append to files
 
@@ -1302,6 +1330,13 @@ PowerShell: `Get-Content <file> -TotalCount N` / `-Tail N`. For piped output, us
   `ERROR: test_name` from unittest's longer failure headers (032).
 - `-l`: print only the names of the files that match, once each, not the lines. With a glob it
   picks out which of several saved runs failed: `grep -l "errors=" run*.txt` (049).
+- `--`: the end of the options. Everything after it is the pattern or a file, so a pattern
+  that starts with `-` works: `grep -c -- "--stat" docs/commands.md` (052). Without `--`,
+  grep would read `--stat` as an unknown option. Most Unix tools accept `--` the same way.
+- `-q`: print nothing, only set the exit code (0 = found). For conditions:
+  `if grep -q "^ERROR:" run.txt; then …; fi` (053).
+- `-h`: leave out the file name in front of each line when searching several files, so equal
+  lines from different files can be counted with `sort | uniq -c` (053).
 
 Example: `python -m unittest discover tests 2>&1 | grep -E "^(Ran|OK|FAIL|ERROR)"`.
 `2>&1` sends stderr, where unittest prints its summary, into the pipe.
@@ -1314,7 +1349,7 @@ In a basic (non `-E`) pattern, `\|` means "or" and `\b` is a word boundary:
 `grep -n "\bENCODING\b\|\bjson\b" server.py` finds `json` but not `json_file`. Useful to check
 whether an import is still used.
 
-*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049*
+*First used in 001; `-c` added in 003; `-r`, `-i` added in 006 (`grep -rniE "todo|next" README.md docs`); `-a` added in 009; `\|`, `\b` added in 010; `-B N` added in the lifecycle-2 merge; `-o` added in 032; `-l` added in 049; `--` added in 052; `-q`, `-h` added in 053*
 
 ### cmp -s: are two files identical?
 
@@ -1519,6 +1554,22 @@ with `/` (e.g. `/grant`) get rewritten into paths unless you set
 
 *First used in 036*
 
+### Get-WinEvent: read the Windows event log
+
+`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='<source>'; StartTime=<date>}`.
+PowerShell only. Lists events, newest first.
+
+- `-FilterHashtable @{…}`: which log, which source and since when. `(Get-Date).AddHours(-2)`
+  is two hours ago.
+- `-MaxEvents N`: at most N events.
+- `| Select-Object TimeCreated, Id, ProviderName`: keep only these columns.
+
+Example (053): did the computer sleep during a slow test run?
+`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Power-Troubleshooter'; StartTime=(Get-Date).AddHours(-2)}`.
+Event 1 from that source means "woke up from sleep".
+
+*First used in 053*
+
 ### printf: print text with escapes
 
 `printf '<format>'`. Like `echo`, but `\n` reliably means a line break on every shell.
@@ -1527,9 +1578,13 @@ Piping it into a program types those lines into its stdin.
 Example: `printf 'help\n' | python client.py`. The client reads `help`, then EOF, and
 exits.
 
+`%s` in the format is replaced by the next argument, and unlike `echo`, no line break is
+added unless the format has `\n`. So `printf '%s: ' "$k"; grep -c -- "$k" file` prints
+`<pattern>: <count>` on one line (052).
+
 PowerShell: `"help" | python client.py`.
 
-*First used in 003*
+*First used in 003; `%s` added in 052*
 
 ### background process: run without waiting
 
@@ -1539,9 +1594,13 @@ it with a command it understands (here `stop`), or `kill <pid>`.
 
 Example: `(python -u server.py > "$TEMP/srv.log" 2>&1 &)`
 
+Without the parentheses, the job still belongs to the shell, and `wait` pauses until every
+such job has ended. Example (053), six test runs at once to imitate a busy machine:
+`for n in 1 2 3 4 5 6; do python -m unittest discover tests > "run$n.txt" 2>&1 & done; wait`
+
 PowerShell: `Start-Process python -ArgumentList '-u','server.py' -NoNewWindow -RedirectStandardOutput "$env:TEMP\srv.log"`.
 
-*First used in 003*
+*First used in 003; `wait` added in 053*
 
 ### for loop / sleep: retry and wait
 
@@ -1559,10 +1618,19 @@ flaky: run it many times and compare the results.
 
 Example: `for i in $(seq 10); do python -m unittest tests.test_server.ServerTest.test_client_reset_does_not_stop_server 2>&1 | grep -a -E "^(OK|FAILED)"; done`
 
-PowerShell: `foreach ($i in 1..10) { python -c "…" 2>$null; if ($?) { break } }`,
-`Start-Sleep -Seconds 1`.
+`<cmd> && echo passed || echo failed` prints one word per run: `&&` runs when `<cmd>`
+succeeded, `||` when it didn't. Gotcha: `||` also runs if the `echo` after `&&` fails, so
+keep the middle command one that can't. `> /dev/null 2>&1` hides all of `<cmd>`'s output,
+so only the words are printed.
 
-*First used in 003; `seq` and `$(…)` added in 009*
+Example (057): `for i in 1 2 3 4 5 6 7 8; do python "$S/mutate_send.py" <repo> > /dev/null 2>&1 && echo "run $i: passed" || echo "run $i: failed"; done`
+(does a test catch a deliberately broken server every time?)
+
+PowerShell: `foreach ($i in 1..10) { python -c "…" 2>$null; if ($?) { break } }`,
+`Start-Sleep -Seconds 1`. For the one-word result:
+`foreach ($i in 1..8) { python $S\mutate_send.py <repo> *> $null; if ($LASTEXITCODE -eq 0) { "run ${i}: passed" } else { "run ${i}: failed" } }`.
+
+*First used in 003; `seq` and `$(…)` added in 009; `&& … ||` added in 057*
 
 ### timeout: stop a command that runs too long
 

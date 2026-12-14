@@ -19,6 +19,7 @@ from unittest import mock
 import run
 from client import make_client_context
 from config import HOST, MAX_MESSAGE_SIZE
+from messages import MessageStore, MessagesFileError
 from server import Server, make_server_context
 from users import StorageError, UserStore, UsersFileError
 
@@ -42,6 +43,7 @@ class LauncherTestCase(unittest.TestCase):
         self.probe = self.patch("run.probe_server", return_value=run.ServerState.FREE)
         self.patch("run.ensure_admin")
         self.patch("run.UserStore")
+        self.patch("run.MessageStore")
         self.patch("run.start_server_in_window", return_value=False)
         self.start_background = self.patch("run.start_server_in_background", return_value=self.process)
         self.wait_for_server = self.patch("run.wait_for_server", return_value=run.ServerState.READY)
@@ -221,6 +223,15 @@ class ExitCodeTest(LauncherTestCase):
         self.assertIn("Fix or restore users.json", output)
         self.start_background.assert_not_called()
 
+    def test_broken_messages_file_is_a_launcher_failure(self):
+        error = MessagesFileError("messages.json is not valid JSON")
+        with mock.patch("run.MessageStore", side_effect=error):
+            code, output = self.run_main()
+        self.assertEqual(code, run.EXIT_LAUNCHER_FAILED)
+        self.assertIn("messages.json is not valid JSON", output)
+        self.assertIn("Fix or restore messages.json", output)
+        self.start_background.assert_not_called()
+
     def test_end_of_input_at_the_admin_prompt_is_a_launcher_failure(self):
         run.ensure_admin.side_effect = EOFError
         code, output = self.run_main()
@@ -366,7 +377,9 @@ class ProbeServerTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        server = Server(port=0, users=users, messages=messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

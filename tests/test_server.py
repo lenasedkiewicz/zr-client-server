@@ -24,6 +24,8 @@ from config import (
     ENCODING,
     HOST,
     MAX_MESSAGE_SIZE,
+    MAX_PRIVATE_MESSAGE_CHARS,
+    MAX_UNREAD_MESSAGES,
     PORT,
     ROLE_ADMIN,
     ROLE_USER,
@@ -31,6 +33,7 @@ from config import (
     SERVER_VERSION,
     USERS_FILE_MODE,
 )
+from messages import MessageStore, MessagesFileError
 from protocol import ConnectionClosed, MessageTooLong, receive_message, send_message
 from server import Server, make_server_context
 from throttle import LoginThrottle
@@ -88,7 +91,9 @@ class HandleRequestTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        self.server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        self.server = Server(port=0, users=users, messages=messages,
+                             tls_context=make_server_context(TEST_CERT, TEST_KEY))
         # The constructor binds a socket even though nothing listens or connects here.
         self.addCleanup(self.server.close)
 
@@ -184,9 +189,10 @@ class HandleRequestTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
         now = [100.0]  # fake clock: the test moves it, nothing sleeps
-        server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY),
-                        clock=lambda: now[0])
+        server = Server(port=0, users=users, messages=messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY), clock=lambda: now[0])
         self.addCleanup(server.close)
         now[0] = 3725.5
         response = server.handle_request({"command": "uptime"}, {"user": "alice"})
@@ -475,6 +481,35 @@ class HandleRequestTest(unittest.TestCase):
         with open(self.server.users.path, encoding=ENCODING) as f:
             self.assertEqual(list(json.load(f)), ["root"])
 
+    def test_remove_takes_the_messages_with_the_account(self):
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.add_user("alice")
+        sent = {"from": "bob", "sent": "2026-12-01T10:15:00", "text": "Hi!"}
+        self.server.messages.inboxes.update({
+            "bob": {"next_number": 1, "unread": [dict(sent, **{"from": "alice"})], "read": []},
+            "alice": {"next_number": 1, "unread": [sent], "read": []},
+        })
+        self.assertEqual(self.remove("bob")["status"], "ok")
+        reloaded = MessageStore(self.server.messages.path)
+        self.assertNotIn("bob", reloaded.inboxes)
+        self.assertIs(reloaded.inboxes["alice"]["unread"][0]["sender_removed"], True)
+
+    def test_remove_with_a_failed_messages_save_still_removes(self):
+        # The account is gone either way, so the reply is ok and says what is left on disk.
+        self.add_user("root", ROLE_ADMIN)
+        self.add_user("bob")
+        self.server.messages.inboxes["bob"] = {"next_number": 1, "unread": [], "read": []}
+        os.mkdir(self.server.messages.path + ".tmp")  # every save of messages.json fails
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.remove("bob")
+        self.assertEqual(response["status"], "ok")
+        self.assertIn("could not be deleted from disk yet", response["data"]["message"])
+        self.assertNotIn("bob", self.server.users.users)
+        self.assertNotIn("bob", self.server.messages.inboxes)  # gone from memory at once
+        self.assertIn("messages.json", logs.output[0])
+        self.assertEqual(self.handle({"command": "help"}, user="root")["status"], "ok")
+
     def test_remove_is_admin_only(self):
         self.add_user("root", ROLE_ADMIN)
         self.add_user("alice")
@@ -530,12 +565,114 @@ class HandleRequestTest(unittest.TestCase):
         self.assertIn("bob", self.server.users.users)
         self.assertEqual(self.server.login_throttle.failures["bob"], 1)
 
+    def send(self, username, text, by="alice"):
+        args = {"username": username, "text": text}
+        return self.handle({"command": "send", "args": args}, user=by)
+
+    def unread(self, username):
+        inbox = MessageStore(self.server.messages.path).inboxes.get(username)
+        return [(m["from"], m["text"]) for m in inbox["unread"]] if inbox else []
+
+    def test_send_stores_the_message_for_the_recipient(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        self.assertEqual(self.send("bob", "Cześć!"), {
+            "status": "ok", "command": "send", "data": {"message": "Message sent to bob"},
+        })
+        self.assertEqual(self.send("alice", "note to self")["status"], "ok")
+        self.assertEqual(self.unread("bob"), [("alice", "Cześć!")])
+        self.assertEqual(self.unread("alice"), [("alice", "note to self")])
+
+    def test_send_takes_the_sender_from_the_session(self):
+        # A "from" in the request must not let anyone write as somebody else.
+        self.add_user("alice")
+        self.add_user("bob")
+        args = {"username": "bob", "text": "hi", "from": "root"}
+        self.handle({"command": "send", "args": args}, user="alice")
+        self.assertEqual(self.unread("bob"), [("alice", "hi")])
+
+    def test_send_needs_a_login(self):
+        self.add_user("bob")
+        self.assertIn("Login required", self.send("bob", "hi", by=None)["message"])
+        self.assertEqual(self.unread("bob"), [])
+
+    def test_full_inbox_and_unknown_user_get_the_same_reply(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        for _ in range(MAX_UNREAD_MESSAGES):
+            self.assertEqual(self.send("bob", "hi")["status"], "ok")
+        full = self.send("bob", "one too many")
+        self.assertEqual(full, {
+            "status": "error", "command": "send",
+            "message": "Inbox is full or user does not exist",
+        })
+        for unknown in ("nobody", "BOB", "", None, 42, ["bob"], {"bob": 1}):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(self.send(unknown, "hi"), full)
+        self.assertEqual(len(self.unread("bob")), MAX_UNREAD_MESSAGES)
+        self.assertEqual(list(self.server.messages.inboxes), ["bob"])  # none for unknown names
+
+    def test_send_to_an_account_without_a_role_works(self):
+        # A record from before roles existed is a regular user, so it can get messages.
+        self.add_user("alice")
+        self.add_user("bob")
+        del self.server.users.users["bob"]["role"]
+        self.assertEqual(self.send("bob", "hi")["status"], "ok")
+
+    def test_bad_text_gets_the_same_error_for_any_recipient(self):
+        # Checked before the recipient, so the reply can't tell whether the name exists.
+        self.add_user("alice")
+        self.add_user("bob")
+        for text in (None, ["hi"], "", "x" * (MAX_PRIVATE_MESSAGE_CHARS + 1), "\x1b[2J", "a\nb"):
+            with self.subTest(text=ascii(text)[:20]):
+                response = self.send("bob", text)
+                self.assertEqual(response["status"], "error")
+                self.assertIn("Message", response["message"])
+                self.assertEqual(self.send("nobody", text), response)
+        self.assertEqual(self.unread("bob"), [])
+
+    def test_failed_send_is_not_stored_and_the_server_goes_on(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        os.mkdir(self.server.messages.path + ".tmp")  # every save of messages.json fails
+        with self.assertLogs("server", level="WARNING") as logs:
+            response = self.send("bob", "a private text")
+        self.assertIn("could not save", response["message"])
+        self.assertNotIn("private", logs.output[0])  # the text is never logged
+        self.assertEqual(self.server.messages.inboxes, {})
+        self.assertEqual(self.handle({"command": "info"})["status"], "ok")
+
+    def test_inbox_shows_only_the_callers_messages(self):
+        self.add_user("alice")
+        self.add_user("bob")
+        self.add_superadmin()
+        self.server.messages.inboxes["bob"] = {"next_number": 2, "unread": [], "read": [
+            {"from": "alice", "sent": "2026-12-01T10:15:00", "text": "for bob", "number": 1},
+        ]}
+        self.send("bob", "also for bob")
+        empty = {"status": "ok", "command": "inbox", "data": {"unread": 0, "read": []}}
+        # A name in args is ignored, so nobody can ask for another inbox, not even an admin.
+        for user in ("alice", "root"):
+            for args in ({}, {"username": "bob"}):
+                with self.subTest(user=user, args=args):
+                    request = {"command": "inbox", "args": args}
+                    self.assertEqual(self.handle(request, user=user), empty)
+        self.assertEqual(self.handle({"command": "inbox"}, user="bob")["data"], {
+            "unread": 1,
+            "read": [{"number": 1, "from": "alice", "sent": "2026-12-01T10:15:00",
+                      "preview": "for bob"}],
+        })
+
+    def test_inbox_needs_a_login(self):
+        response = self.handle({"command": "inbox"}, user=None)
+        self.assertIn("Login required", response["message"])
+
     def test_help_lists_only_what_the_caller_may_run(self):
         self.add_user("alice")
         self.add_user("boss", ROLE_ADMIN)
         self.add_superadmin()
         everyone = {"register", "login", "help"}
-        users = everyone | {"logout", "uptime", "info"}
+        users = everyone | {"logout", "uptime", "info", "send", "inbox"}
         admins = users | {"stop", "users", "promote", "remove"}
         superadmin = admins | {"demote"}
         for user, expected in (
@@ -557,9 +694,11 @@ class ServerCloseTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         self.users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        self.messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
 
     def make_server(self):
-        server = Server(port=0, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        server = Server(port=0, users=self.users, messages=self.messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)  # safe even if the test closed it already
         return server
 
@@ -601,7 +740,8 @@ class ServerCloseTest(unittest.TestCase):
         with mock.patch.object(socket.socket, "bind", side_effect=OSError("bind failed")), \
                 mock.patch.object(socket.socket, "close", autospec=True, side_effect=real_close) as close:
             with self.assertRaises(OSError):
-                Server(port=0, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+                Server(port=0, users=self.users, messages=self.messages,
+                       tls_context=make_server_context(TEST_CERT, TEST_KEY))
         close.assert_called_once()
         self.assert_closed(close.call_args.args[0])
 
@@ -613,9 +753,11 @@ class PortExclusivityTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         self.users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
+        self.messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
 
     def make_server(self, port=0):
-        server = Server(port=port, users=self.users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        server = Server(port=port, users=self.users, messages=self.messages,
+                        tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(server.close)
         return server
 
@@ -642,19 +784,26 @@ class PortExclusivityTest(unittest.TestCase):
 class ServerMainTest(unittest.TestCase):
     """``server.main()`` turns a failed start-up into one message and exit code 1."""
 
-    def run_main(self, make_context=None, admin_error=None, users_error=None):
+    def run_main(self, make_context=None, admin_error=None, users_error=None,
+                 messages_error=None, message_store=None):
         """Call ``main()``; return the printed text. A traceback would fail the test with it.
 
         ``make_context`` stands in for ``make_server_context``. By default it returns the test
-        certificate's context, because ``server.crt`` is not in CI. ``admin_error`` and
-        ``users_error``, if given, are raised by the stand-ins for ``ensure_admin`` and
-        ``UserStore``.
+        certificate's context, because ``server.crt`` is not in CI. ``admin_error``,
+        ``users_error`` and ``messages_error``, if given, are raised by the stand-ins for
+        ``ensure_admin``, ``UserStore`` and ``MessageStore``. ``message_store`` replaces the
+        ``MessageStore`` stand-in, whose default has nothing to clean up.
         """
         if make_context is None:
             make_context = mock.Mock(return_value=make_server_context(TEST_CERT, TEST_KEY))
+        if message_store is None:
+            message_store = mock.Mock(side_effect=messages_error)
+            message_store.return_value.drop_orphans.return_value = []
         output = io.StringIO()
-        # main() would read the real users.json and ask for an admin; neither is under test.
+        # main() would read the real users.json and messages.json and ask for an admin; none
+        # of that is under test.
         with mock.patch("server.UserStore", side_effect=users_error), \
+                mock.patch("server.MessageStore", message_store), \
                 mock.patch("server.ensure_admin", side_effect=admin_error), \
                 mock.patch("server.make_server_context", make_context), \
                 contextlib.redirect_stdout(output):
@@ -674,6 +823,33 @@ class ServerMainTest(unittest.TestCase):
         output = self.run_main(users_error=error)
         self.assertIn("account 'bob' is not a valid record", output)
         self.assertIn("Fix or restore users.json", output)
+
+    def test_broken_messages_file_gives_a_message(self):
+        error = MessagesFileError("messages.json: inbox 'alice' is not a valid inbox")
+        with mock.patch("server.Server") as server_class:
+            output = self.run_main(messages_error=error)
+        self.assertIn("inbox 'alice' is not a valid inbox", output)
+        self.assertIn("Fix or restore messages.json", output)
+        server_class.assert_not_called()  # refused before the port is bound
+
+    def test_messages_clean_up_that_cant_be_saved_gives_a_message(self):
+        error = StorageError("Could not save messages.json: [Errno 13] Permission denied")
+        store_class = mock.Mock()
+        store_class.return_value.drop_orphans.side_effect = error
+        with mock.patch("server.Server") as server_class:
+            output = self.run_main(message_store=store_class)
+        self.assertIn("Could not save messages.json", output)
+        self.assertIn("Check that the server may write messages.json", output)
+        server_class.return_value.serve_forever.assert_not_called()
+
+    def test_messages_clean_up_is_reported(self):
+        store_class = mock.Mock()
+        store_class.return_value.drop_orphans.return_value = ["bob"]
+        with mock.patch("server.Server") as server_class:
+            # Ends main() where the real server would start serving.
+            server_class.return_value.serve_forever.side_effect = SystemExit(1)
+            output = self.run_main(message_store=store_class)
+        self.assertIn("dropped what was kept for accounts that no longer exist: bob", output)
 
     def test_taken_port_gives_a_message(self):
         # A real conflict, not a mock: another program listens on the port first.
@@ -735,7 +911,9 @@ class DroppedClientLoggingTest(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         users = UserStore(os.path.join(tmp_dir.name, "users.json"), iterations=1_000)
-        self.server = Server(port=0, users=users, tls_context=make_server_context(TEST_CERT, TEST_KEY))
+        messages = MessageStore(os.path.join(tmp_dir.name, "messages.json"))
+        self.server = Server(port=0, users=users, messages=messages,
+                             tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.addCleanup(self.server.close)
         self.server.running = True  # handle_client loops only while the server runs
 
@@ -825,6 +1003,7 @@ class ServerTest(unittest.TestCase):
         self.server = Server(  # port 0 = let the OS pick a free port
             port=0,
             users=users,
+            messages=MessageStore(os.path.join(self.tmp_dir.name, "messages.json")),
             tls_context=make_server_context(TEST_CERT, TEST_KEY),
             login_throttle=self.throttle,
         )
@@ -895,6 +1074,7 @@ class ServerTest(unittest.TestCase):
 
     def test_listening_is_set_only_while_serving(self):
         server = Server(port=0, users=UserStore(self.users_path, iterations=1_000),
+                        messages=MessageStore(os.path.join(self.tmp_dir.name, "messages.json")),
                         tls_context=make_server_context(TEST_CERT, TEST_KEY))
         self.assertFalse(server.listening.is_set())  # bound, but listen() not called yet
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -922,15 +1102,18 @@ class ServerTest(unittest.TestCase):
     def test_help_for_a_user_leaves_out_admin_commands(self):
         self.login_as()
         response = self.request("help")
-        self.assertEqual(set(response["data"]), {"register", "login", "logout", "uptime", "info", "help"})
+        self.assertEqual(
+            set(response["data"]),
+            {"register", "login", "logout", "uptime", "info", "help", "send", "inbox"},
+        )
 
     def test_help_for_an_admin_lists_admin_commands(self):
         self.login_as_admin()  # a regular admin: demote is superadmin-only, so it isn't listed
         response = self.request("help")
         self.assertEqual(
             set(response["data"]),
-            {"register", "login", "logout", "uptime", "info", "help", "stop", "users", "promote",
-             "remove"},
+            {"register", "login", "logout", "uptime", "info", "help", "send", "inbox", "stop",
+             "users", "promote", "remove"},
         )
 
     def test_help_logged_out_lists_only_auth_commands(self):
@@ -1222,6 +1405,25 @@ class ServerTest(unittest.TestCase):
         self.disconnect()
         self.connect()
         self.assertEqual(self.login("bob")["message"], "Invalid username or password")
+
+    def test_send_over_the_network(self):
+        self.register("bob")
+        self.login_as("alice")
+        self.assertEqual(
+            self.request("send", {"username": "bob", "text": "Zażółć!"})["status"], "ok"
+        )
+        refused = self.request("send", {"username": "bob", "text": "\x1b[2J"})
+        self.assertEqual(refused["status"], "error")
+        self.assertEqual(self.request("info")["status"], "ok")  # the session goes on
+        stored = self.server.messages.inboxes["bob"]["unread"]
+        self.assertEqual([(m["from"], m["text"]) for m in stored], [("alice", "Zażółć!")])
+        self.request("logout")
+        self.login("bob")
+        self.assertEqual(self.request("inbox")["data"], {"unread": 1, "read": []})
+        # The control question: the refusal ended nothing, not even for the next client. The
+        # cleanup's stop_server connects too, but only while the server thread is alive.
+        self.disconnect()
+        self.assert_server_still_serves()
 
     def test_failed_save_keeps_the_session_and_the_server(self):
         tmp_dir = self.users_path + ".tmp"

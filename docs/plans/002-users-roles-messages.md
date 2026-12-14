@@ -55,7 +55,7 @@ Made by the owner on 2026-12-01, before any code.
 
 | Question | Decision | Why |
 |---|---|---|
-| What does a sender to a full inbox see? | One reply for a full inbox **and** an unknown user: "Inbox is full or user does not exist" | The requirement says the sender must be told the inbox is full. Saying so only for real users would reveal which usernames exist, which `login` and `register` hide (Step 18) |
+| What does a sender to a full inbox see? | One reply for a full inbox **and** an unknown user: "Inbox is full or user does not exist" | The requirement says the sender must be told the inbox is full. Saying so only for real users would reveal which usernames exist, which `login` and `register` hide (Step 18). *Corrected in task 3.2:* this covers refusals only; an accepted message still confirms the name |
 | What may an admin do? | List users, promote a user to admin, delete users. Only the **superadmin** may demote an admin. Nobody may delete an admin or the superadmin, or demote the superadmin | "Admin may do everything" covers accounts and roles. Protecting admins from each other means one compromised admin account can't remove the others |
 | How is the superadmin marked? | The first admin gets `"protected": true`. Roles stay `user` and `admin` | The task asks for two roles. A flag adds the protection without a third role that every check would have to know about |
 | May an admin read other users' messages? | **No.** Deleting a user also deletes their inbox | "Private" stays true towards admins. Admin power is over accounts, not content |
@@ -70,8 +70,8 @@ Made by the owner on 2026-12-01, before any code.
 - A user may send a message to themselves.
 - Unread messages can't be deleted without reading them first.
 - An admin can't remove their own account (it's an admin, so they can't anyway).
-- Messages from a removed user stay in other users' inboxes under the old name. If someone
-  later registers that name, old messages show the same name. README records it.
+- Messages from a removed user stay in other users' inboxes, marked `"sender_removed": true`
+  (decided in task 3.1), so a later owner of the name doesn't seem to have written them.
 - The server shows the time a message was sent, from the wall clock, for display only.
 
 ## Commands
@@ -268,8 +268,17 @@ Branch `feat/messages-send`.
 - **Test:** messages survive a restart; a broken file gives a clear start-up error; an
   orphan inbox is removed at start; removing a user removes their inbox.
 - **Answer before coding:** `remove` writes two files. Which order is safer, and what does
-  a crash between the writes leave behind?
-- **Commit:** `feat: store private messages in their own file`
+  a crash between the writes leave behind? *Answered when briefed:* `users.json` first. A
+  crash then leaves an inbox nobody can open, which the next start drops. The other order
+  would lose the messages of an account that still exists.
+- **Done as:** three commits: the shared write, the store, then removal. Sent messages are
+  kept and marked `"sender_removed": true`. If `messages.json` can't be saved, memory is
+  *not* put back, since the account is already gone: `remove` replies `ok` with a warning.
+  **For 3.3 and 4.1:** replies must pass the mark on (`inbox` does), and the client shows
+  `bob (removed)` (4.1).
+- **Commits:** `refactor: share the atomic JSON write between stores`,
+  `feat: store private messages in their own file`,
+  `feat: remove a user's messages with their account`
 
 ### Task 3.2: `send <name> <text>`
 
@@ -291,6 +300,10 @@ Branch `feat/messages-send`.
   2. What can an ANSI escape sequence do in the reader's terminal? (CWE-150)
   3. A successful send writes a file and a refused one doesn't. Does that timing difference
      matter here? Write the answer in README.
+- **Done as:** `MessageStore.check_text` and `deliver`, and `cmd_send`, which takes the sender
+  from the session. The printable check also runs on loading; the two limits don't, so
+  lowering one can't stop the start. Question 3: the timing tells nothing the reply doesn't,
+  because "Message sent" already confirms the name.
 - **Commit:** `feat: send private messages with a 5-message unread inbox`
 
 ### Task 3.3: `inbox`
@@ -300,6 +313,10 @@ Branch `feat/messages-send`.
 - **Error paths:** an empty inbox is a normal reply, not an error.
 - **Test:** the reply contains only the caller's messages; unread texts are not shown
   before `read`.
+- **Done as:** `MessageStore.summary`, which picks the fields it returns. `inbox` takes the
+  name from the session and reads nothing from `args`. Texts are cut at 40 characters.
+  **For 4.1:** the client prints `ś` as `\u015b` (`json.dumps` escapes it); fix that when a
+  message's text is first shown.
 - **Commit:** `feat: show the unread count and read messages`
 
 ## Batch 4: reading and deleting messages
@@ -346,8 +363,8 @@ From the `pre-review` skill, with what each item means here:
   using it.
 - **B10, CWE-150:** a message is one user's text printed in another user's terminal. Only
   printable characters get stored.
-- **J1:** `send` gives one reply for an unknown user and a full inbox, so it doesn't undo
-  Step 18.
+- **J1:** `send` gives one reply for an unknown user and a full inbox. An accepted message
+  still confirms that the name exists: a known gap, recorded in README.
 - **I1:** each inbox is bounded (5 + 10), but the number of accounts is not, since
   `register` is open and has no rate limit. README already records that.
 - **K1, K2, K4:** `messages.json` is input when read back, written atomically, and written
