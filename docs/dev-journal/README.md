@@ -67,3 +67,4 @@ Steps 1–7 of `PLAN.md` were built before the journal started and have no entri
 - 056 · 2026-12-12 · [Tests own their messages file](056-tests-own-their-messages-file.md): a parameter with a default that reads from disk isolates nothing if a test forgets to pass it
 - 057 · 2026-12-12 · [The control question after a refused send](057-control-question-after-a-refused-send.md): a mutant the suite caught by accident, in a cleanup guarded by a race; assert what you mean to test
 - 058 · 2026-12-14 · [Split test_server.py into files by subject](058-split-test-server.md): a refactoring is proved by the test list, not a green run; share fixtures through base classes, and split by subject rather than by length
+- 059 · 2026-12-15 · [Move command handling out of server.py](059-move-command-handling.md): composition over a mixin; pass the one action a class needs, and name a child logger so the log tests keep seeing it

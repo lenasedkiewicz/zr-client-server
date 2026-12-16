@@ -70,7 +70,7 @@ class RequestTest(HandlerTestCase):
                         tls_context=make_server_context(TEST_CERT, TEST_KEY), clock=lambda: now[0])
         self.addCleanup(server.close)
         now[0] = 3725.5
-        response = server.handle_request({"command": "uptime"}, {"user": "alice"})
+        response = server.handler.handle_request({"command": "uptime"}, {"user": "alice"})
         self.assertEqual(response["data"], {"uptime_seconds": 3625.5, "uptime": "1:00:25"})
 
     def test_handler_value_error_becomes_error_reply(self):
@@ -135,8 +135,8 @@ class AccessTest(HandlerTestCase):
     def test_unknown_access_level_denies(self):
         # Deny by default: a typo in a level must lock the command, even for an admin.
         self.add_user("root", ROLE_ADMIN)
-        handler, description, _ = self.server.commands["info"]
-        self.server.commands["info"] = (handler, description, "Admin")  # not "admin"
+        handler, description, _ = self.server.handler.commands["info"]
+        self.server.handler.commands["info"] = (handler, description, "Admin")  # not "admin"
         response = self.handle({"command": "info"}, user="root")
         self.assertEqual(response, {"status": "error", "command": "info", "message": "Permission denied"})
         self.assertNotIn("info", self.handle({"command": "help"}, user="root")["data"])

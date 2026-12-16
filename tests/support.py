@@ -27,7 +27,7 @@ OTHER_CERT = os.path.join(CERTS_DIR, "other.crt")
 
 
 class HandlerTestCase(unittest.TestCase):
-    """Call ``Server.handle_request`` directly: no thread, no TLS, no client connection."""
+    """Call ``CommandHandler.handle_request`` directly: no thread, no TLS, no client connection."""
 
     def setUp(self):
         tmp_dir = tempfile.TemporaryDirectory()
@@ -40,7 +40,7 @@ class HandlerTestCase(unittest.TestCase):
         self.addCleanup(self.server.close)
 
     def handle(self, request, user="alice"):
-        return self.server.handle_request(request, {"user": user})
+        return self.server.handler.handle_request(request, {"user": user})
 
     def register(self, username="alice", password="secret123"):
         args = {"username": username, "password": password}

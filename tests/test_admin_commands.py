@@ -9,7 +9,7 @@ import os
 import unittest
 from unittest import mock
 
-import server as server_module  # "server" is taken: tests use it for Server instances
+import commands
 from config import ENCODING, MAX_MESSAGE_SIZE, ROLE_ADMIN, ROLE_USER
 from messages import MessageStore
 from tests.support import HandlerTestCase
@@ -50,7 +50,7 @@ class UsersCommandTest(HandlerTestCase):
         self.add_user("root", ROLE_ADMIN)
         self.add_user("alice")
         self.add_user("bob")
-        with mock.patch.object(server_module, "MAX_LISTED_USERS", 2):
+        with mock.patch.object(commands, "MAX_LISTED_USERS", 2):
             data = self.handle({"command": "users"}, user="root")["data"]
         self.assertEqual(data["total"], 3)
         self.assertEqual([entry["username"] for entry in data["users"]], ["root", "alice"])
@@ -59,11 +59,11 @@ class UsersCommandTest(HandlerTestCase):
         # Guard for MAX_LISTED_USERS: the longest possible reply must stay under the client's
         # MAX_MESSAGE_SIZE, or listing users would end the admin's own session.
         records = self.server.users.users
-        for number in range(server_module.MAX_LISTED_USERS):
+        for number in range(commands.MAX_LISTED_USERS):
             records[f"{number:03d}".ljust(32, "x")] = {"role": ROLE_ADMIN, "protected": True}
         records["root"] = {"role": ROLE_ADMIN}
         response = self.handle({"command": "users"}, user="root")
-        self.assertEqual(len(response["data"]["users"]), server_module.MAX_LISTED_USERS)
+        self.assertEqual(len(response["data"]["users"]), commands.MAX_LISTED_USERS)
         self.assertLess(len(json.dumps(response).encode(ENCODING)), MAX_MESSAGE_SIZE)
 
 

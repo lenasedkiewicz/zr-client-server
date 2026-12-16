@@ -39,7 +39,7 @@ as-is unless a serious bug turns up.
 
 - `config.py`: `SERVER_VERSION`, the single source of truth. It started at `0.1.0-alpha`
   and is `0.1.1-alpha` at the time of writing, after the first batch of review fixes.
-- `server.py`: `cmd_info` returns it, so `info` replies
+- `commands.py`: `cmd_info` returns it, so `info` replies
   `{"version": "0.1.1-alpha", "created": "2026-10-01"}`.
 - `tests/test_server.py`: `test_version_is_semver` checks the string against the official
   SemVer regex.

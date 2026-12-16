@@ -42,7 +42,7 @@ For code that no item below covers, ask the three questions a server always rais
 
 | Changed files | Sections |
 |---|---|
-| `server.py`, `protocol.py` | A, B, C, D, E, F, I, J |
+| `server.py`, `commands.py`, `protocol.py` | A, B, C, D, E, F, I, J |
 | `client.py` | A, B, C, D |
 | `run.py` | A, B (the probe), D, E, K (it opens the users and messages files too) |
 | `users.py`, `messages.py`, `storage.py`, `throttle.py`, `admin_setup.py` | A, B, D, E, F, I, J, K |

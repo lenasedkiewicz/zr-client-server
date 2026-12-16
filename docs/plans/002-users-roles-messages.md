@@ -139,7 +139,7 @@ New constants in `config.py`, each with its unit and reason:
 | 1 | `feat/roles` | 1.1, 1.2, 1.3 | `server.py`, `admin_setup.py`, `users.py` |
 | 2 | `feat/user-management` | 2.1, 2.2, 2.3 | `client.py`, `server.py`, `users.py` |
 | 3 | `feat/messages-send` | 3.1, 3.2, 3.3 | new `messages.py`, `server.py`, `config.py`, `.gitignore` |
-| 4 | `feat/messages-read` | 4.1, 4.2, 4.3 | `messages.py`, `server.py`, `client.py`, `README.md` |
+| 4 | `feat/messages-read` | 4.1, 4.2, 4.3 | `messages.py`, `commands.py`, `client.py`, `README.md` |
 
 ---
 

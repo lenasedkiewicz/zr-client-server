@@ -26,7 +26,7 @@ say which case happened: `If 'alice' was free, the account is ready. Log in to c
 
 ## Where it shows up in zr-client-server
 
-- `server.py`, `cmd_register`: catches `UserExistsError` and returns the same reply as a
+- `commands.py`, `cmd_register`: catches `UserExistsError` and returns the same reply as a
   new account. `cmd_login` gives one error for both of its cases.
 - `users.py`, `create_user`: hashes the password *before* checking the name, so both cases
   do the same PBKDF2 work. `verify_password` hashes a dummy password for an unknown user,

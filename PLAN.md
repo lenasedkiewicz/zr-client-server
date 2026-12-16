@@ -26,7 +26,8 @@ and `.gitignore`.
 ## Step 2 — project structure
 ```
 zr-client-server/
-├── server.py      # TLS server (TCP + TLS since step 10)
+├── server.py      # TLS server (TCP + TLS since step 10): connections, start-up, shutdown
+├── commands.py    # CommandHandler: access levels, command table, handlers (step 23)
 ├── client.py      # interactive TLS client
 ├── run.py         # launcher: starts server + client together (step 7)
 ├── config.py      # shared settings and limits; read the file for the current list
@@ -85,6 +86,9 @@ zr-client-server/
   the next request.
 
 ## Step 4 — server (`server.py`)
+*(step 23)* The dispatch dict, the handlers and `handle_request` described here and in later
+steps now live in `commands.py`.
+
 - Class `Server` storing `start_time = clock()` at startup, where `clock` defaults to
   `time.monotonic` (step 16, task 6.1): uptime is a duration, so a system clock moved back
   must not make it negative. The clock is a `Server` argument, so tests use a fake one
@@ -616,8 +620,9 @@ fix per commit.
 
 ## Step 23 — split long files for readability
 Several files had grown past what fits in one read (about 150 lines is the point to look,
-not a rule). Each split is a move: no behaviour and no test changes, and the suite must run
-the same tests with the same results before and after. A file that is long but does one
+not a rule). Each split is a move: no behaviour and no assertion changes (tests change only
+where they name something that moved), and the suite must run the same tests with the same
+results before and after. A file that is long but does one
 job (`users.py`, `messages.py`, `client.py`) stays whole. Branch `refactor/split-long-files`,
 stacked on `feat/messages-send`. One commit per task.
 
@@ -627,8 +632,11 @@ stacked on `feat/messages-send`. One commit per task.
   and a shorter `test_server`. The fixtures they share move to `tests/support.py`:
   `HandlerTestCase` and `NetworkTestCase`, imported as `tests.support`.
   Commit: `refactor: split test_server.py into files by subject`.
-- **23.2** `server.py`: command handlers, access levels and `handle_request` move to
-  `commands.py`; `Server` keeps sockets, TLS, sessions and `main`.
+- **23.2** `server.py` (569 lines): command handlers, access levels and `handle_request` move
+  to `CommandHandler` in `commands.py`; `Server` keeps sockets, TLS, sessions and `main`. The
+  handler gets a `stop` function, not the `Server`, so it knows nothing about sockets. Its
+  logger is `server.commands`, a child of `server`, so the log tests still see its records.
+  Commit: `refactor: move command handling out of server.py`.
 - **23.3** `tests/test_run.py`: launcher tests apart from probe and wait tests.
 - **23.4** `run.py`: `ServerState`, `probe_server` and `wait_for_*` move to `launcher_probe.py`.
 

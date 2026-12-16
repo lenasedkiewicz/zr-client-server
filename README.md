@@ -339,12 +339,12 @@ Most values live in `config.py`, under the names given here.
 | Passwords at rest | Never stored: a random salt and a PBKDF2-HMAC-SHA256 hash (`PBKDF2_ITERATIONS`) | `users.py` |
 | The hashes file | Created owner-only (`USERS_FILE_MODE`) on Linux and macOS | `users.py`, `storage.py` |
 | The messages file | Apart from the hashes, created owner-only (`MESSAGES_FILE_MODE`) on Linux and macOS, and git-ignored (`messages.json*`) | `messages.py`, `storage.py`, `.gitignore` |
-| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `server.py`, `users.py` |
+| Which accounts exist | `login` gives one error for an unknown user and a wrong password, and `register` one reply for a taken and a free name. Both hash the password either way, so the time taken doesn't tell either. Only admins can list accounts (`users`) or learn from `promote`, `demote` or `remove` whether a name exists, and the list never includes hashes or salts | `commands.py`, `users.py` |
 | Online password guessing | `MAX_FAILED_LOGINS` per username lock it for `LOGIN_LOCKOUT_SECONDS`. Unknown usernames get the same error and the same count. `remove` clears the count, so whoever registers the name next doesn't start locked out | `throttle.py` |
-| Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `server.py`, `users.py` |
-| What one user can print in another's terminal | Only printable characters are stored, checked by the server when a message is sent and again when `messages.json` is loaded. So a message can't carry escape codes that clear the screen or fake a prompt. The sender's name comes from the login, never from the request | `messages.py`, `server.py` |
-| Logs | Requests are never logged, because `login` and `register` carry passwords and `send` carries a private text | `server.py` |
-| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `storage.py`, `server.py`, `.gitignore` |
+| Who may run what | An access level per command (public, user, admin, superadmin), checked in one place before the command runs. A level the check doesn't know, and a role other than `admin`, grant nothing; only an admin whose `protected` is the JSON value `true` is the superadmin. Only an admin can `stop` the server or `remove` a user, and only the superadmin can `demote` an admin | `commands.py`, `users.py` |
+| What one user can print in another's terminal | Only printable characters are stored, checked by the server when a message is sent and again when `messages.json` is loaded. So a message can't carry escape codes that clear the screen or fake a prompt. The sender's name comes from the login, never from the request | `messages.py`, `commands.py` |
+| Logs | Requests are never logged, because `login` and `register` carry passwords and `send` carries a private text | `server.py`, `commands.py` |
+| A failed save of `users.json` | An error reply, and the session and the server go on. The change is undone in memory too, so an account that wasn't saved can't log in. The log names the file and the error, the reply doesn't. The temporary file, which holds the hashes, is deleted; if that fails too, git still ignores it (`users.json*`) | `users.py`, `storage.py`, `commands.py`, `.gitignore` |
 | Memory and stuck clients | A size limit per message (`MAX_MESSAGE_SIZE`), a handshake deadline (`TLS_HANDSHAKE_TIMEOUT`) and an idle timeout (`CLIENT_IDLE_TIMEOUT`) | `protocol.py`, `server.py` |
 
 ### What isn't (known gaps)
@@ -398,7 +398,8 @@ Most values live in `config.py`, under the names given here.
 
 ```
 zr-client-server/
-├── server.py      # TLS server
+├── server.py      # TLS server: connections, start-up and shutdown
+├── commands.py    # what each command does, and who may run it
 ├── client.py      # interactive TLS client
 ├── run.py         # launcher: starts server + client together
 ├── config.py      # shared configuration (host, port, version, ...)

@@ -1380,7 +1380,11 @@ backup, restore it after the last call, and check with `git diff --quiet -- run.
 PowerShell: `function Invoke-Mutation($Edit, $Name) { … }`, using a verb-noun name, so it
 can't collide with a built-in alias.
 
-*First used in 032*
+`declare -f <name>` prints a function's source. A new shell started with `bash -c` doesn't
+know your functions, so this passes one along. Example (059, `timeout` can run only a
+program, not a function): `timeout 200 bash -c "$(declare -f fails); fails"`.
+
+*First used in 032; `declare -f` added in 059*
 
 ### tr: translate characters
 
@@ -1391,9 +1395,13 @@ Example: `… | tr '
 ' ' '` joins all output lines into one, so each run of a loop prints a
 single summary line.
 
+- `-d <set>`: delete these characters instead. Example (059): `tr -d '\r' < old.py` drops the
+  carriage returns, so a CRLF file can be compared with an LF one. PowerShell:
+  `(Get-Content old.py -Raw) -replace "`r", ''`.
+
 PowerShell: `(… ) -join ' '`.
 
-*First used in 009*
+*First used in 009; `-d` added in 059*
 
 ### sed -n: print selected lines
 
