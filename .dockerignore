@@ -1,0 +1,4 @@
+# Ignore everything, then allow only what the image needs. A list of what to leave out would
+# let in any new secret that nobody remembered to add (server.key, users.json.bak, ...).
+*
+!*.py

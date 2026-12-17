@@ -37,6 +37,9 @@ zr-client-server/
 ├── messages.py    # MessageStore: unread and read messages in messages.json (step 19, task 3.1)
 ├── storage.py     # write_json_atomic + StorageError, shared by the stores (step 19, task 3.1)
 ├── admin_setup.py # ensure_admin: first admin on first start (step 13), protected (step 19)
+├── Dockerfile     # image for the server and the client (step 24)
+├── compose.yaml   # data volume, mounted certificate (step 24)
+├── .dockerignore  # only *.py enters the image (step 24)
 ├── .github/workflows/tests.yml  # CI: tests on Linux + Windows (step 17)
 ├── tests/
 │   ├── certs/           # test-only TLS certificates (step 10)
@@ -640,6 +643,26 @@ stacked on `feat/messages-send`. One commit per task.
 - **23.3** `tests/test_run.py`: launcher tests apart from probe and wait tests.
 - **23.4** `run.py`: `ServerState`, `probe_server` and `wait_for_*` move to `launcher_probe.py`.
 
+## Step 24 — run in Docker (local use)
+`Dockerfile`, `compose.yaml` and `.dockerignore` run the server and the client in one
+container, with no change to the Python code. Docker is optional: `python run.py` works as
+before, and the app still has no third-party packages. Branch `feat/docker`, stacked on
+`refactor/split-long-files`.
+
+- **The client runs inside the container** (`docker compose exec`). The server stays on
+  `127.0.0.1`, which in a container is the container's own, so no port is published.
+- **The programs run from `/data`**, a named volume, with the code in `/app`. The volume
+  holds the folder, not `users.json` alone, because `os.replace` can't replace a mounted file.
+- **The certificate pair is mounted read-only**, never copied into the image.
+- **`STOPSIGNAL SIGINT`**: process 1 ignores an unhandled SIGTERM, and SIGINT already leads to
+  a clean shutdown.
+- **No restart policy and no health check**: the first could undo `stop`, the second would use
+  the only client slot.
+- **Known gap**: two containers on one volume overwrite each other's saves (README, "What
+  isn't"). A lock file would be its own task.
+
+Commit: `feat: run the server and client in Docker`.
+
 ## Verification
 1. `python server.py` in terminal 1, `python client.py` in terminal 2.
 2. Type `help`, `info`, `uptime` (twice — value grows), `foo` (error) → check JSON output.
@@ -700,6 +723,12 @@ stacked on `feat/messages-send`. One commit per task.
     sixth → "Inbox is full or user does not exist"; `send nobody hi` → the same reply.
     `inbox` as `bob` → `"unread": 5` and an empty `"read"` list; as `alice` → `"unread": 0`.
     Logged out → "Login required".
+14. *(step 24)* With Docker running: `docker compose build`, then `docker compose run --rm
+    server` → asks for an admin without echoing the password; Ctrl+C after "Server listening"
+    → "Server stopped". `docker compose up -d`, then `docker compose exec server python
+    /app/client.py` → the prompt; log in and `register bob`. `docker compose down` takes about
+    a second, not ten. `up -d` again → `bob` can still log in. `stop` as the admin →
+    `docker compose ps -a` shows `Exited (0)`.
 
 ## Assumptions (adjustable)
 - Code, comments, README and messages in English.

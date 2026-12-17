@@ -1051,6 +1051,96 @@ PowerShell: no equivalent; Windows uses ACLs.
 
 *First used in 004*
 
+## Docker
+
+All of these are the same in PowerShell and Bash. Git Bash rewrites arguments that look like
+Linux paths (`/app/client.py`), so there put
+[MSYS_NO_PATHCONV=1](#msys_no_pathconv-stop-git-bash-rewriting-paths) in front.
+
+### docker info: is Docker running?
+
+`docker info [--format '<template>']`. Prints details about the Docker engine. An error about
+`dockerDesktopLinuxEngine` means that Docker is installed but Docker Desktop isn't started.
+
+- `--format '{{.ServerVersion}} {{.OSType}}'`: print only these fields (a Go template).
+
+`docker --version` and `docker compose version` print the versions of the command-line tools,
+and work without the engine.
+
+*First used in 060*
+
+### docker compose: run the services in compose.yaml
+
+`docker compose [-p <project>] <command>`. Reads `compose.yaml` in the current folder.
+
+- `-p <project>`: use another project name than the folder's. Containers, networks and volumes
+  get that prefix, so a test run can't touch the real data.
+- `build`: build the image from the `Dockerfile`.
+- `config`: print the file as Compose understands it; `-q`: only check it for errors.
+- `create`: create the containers without starting them.
+- `up`: create and start the containers, showing their output. `-d`: in the background
+  ("detached"). `--build`: rebuild the image first, needed after a code change.
+  `--no-color`: plain output, easier to search with `grep`.
+- `run --rm <service> [command]`: start a **new** container for one task, connected to your
+  terminal, and delete it afterwards. `-T`: no terminal, so that input can come from a file.
+  `--name <name>`: choose the container's name.
+- `exec <service> <command>`: run a command inside the container that is **already** running.
+  `-T`: as above.
+- `logs <service>`: show the output so far. `--no-log-prefix`: without the service name.
+- `ps -a`: list this project's containers, stopped ones too, with their exit codes.
+- `stop` / `restart`: stop, or stop and start, the same container.
+- `down`: stop and delete the containers and the network. Volumes stay.
+- ⚠️ `down -v`: delete the **volumes** too. Here that means every account and message, with no
+  undo. Safe for a test project: `docker compose -p zrtest down -v`.
+
+Example: `docker compose up -d`, then `docker compose exec server python /app/client.py`
+
+*First used in 060*
+
+### docker run: start a container from an image
+
+`docker run [-d] [--rm] [--name <name>] [-v … | --mount …] <image> [command]`. `command`
+replaces the image's `CMD`.
+
+- `-d`: in the background. `--rm`: delete the container when it ends.
+- `-v <host path>:<container path>`: show a file or folder of this computer in the container.
+  A missing host path is created as an empty folder.
+- `--mount type=bind,source=…,target=…`: the same, but a missing source is an error. Docker
+  Desktop on Windows created the folder anyway in 060.
+
+Example: `docker run --rm zr-client-server ls -la /app` (what is in the image?)
+
+*First used in 060*
+
+### docker stop / docker kill: end a container
+
+`docker stop [-s <signal>] <name>`. Sends the image's `STOPSIGNAL` (SIGTERM by default), waits
+10 seconds, then forces it with SIGKILL. `-s` picks another signal.
+
+`docker kill [-s <signal>] <name>`: sends SIGKILL, or only the signal you name, without waiting.
+
+Example (060: does the server react to SIGTERM?): `docker kill -s TERM zrtest-server-1`
+
+*First used in 060*
+
+### docker ps / inspect / volume ls: look at what exists
+
+- `docker ps [-a]`: list running containers (`-a`: stopped ones too). `--filter name=<text>`:
+  only matching names. `--format '{{.Names}} {{.Status}}'`: only these columns.
+- `docker inspect <name> --format '{{json .HostConfig.Mounts}}'`: every setting of a
+  container, or one part of it.
+- `docker volume ls -q`: list the volumes, names only.
+
+*First used in 060*
+
+### docker cp: copy files into or out of a container
+
+`docker cp <file> <container>:<path>`, or the other way round.
+
+Example: `docker cp session.py zrtest-server-1:/tmp/session.py`
+
+*First used in 060*
+
 ## Shell and files
 
 ### mkdir: make a directory
@@ -1064,6 +1154,25 @@ Example: `mkdir -p tests/certs`
 PowerShell: `New-Item -ItemType Directory -Force tests/certs`
 
 *First used in 003*
+
+### rmdir: delete an empty folder
+
+`rmdir <path>`. Refuses if the folder isn't empty, which makes it safer than `rm -r`.
+
+Example (060): `rmdir server.crt server.key` (the empty folders Docker Desktop created)
+
+PowerShell: `Remove-Item server.crt` (asks first if the folder isn't empty)
+
+*First used in 060*
+
+### cygpath -w: turn a Git Bash path into a Windows path
+
+`cygpath -w <path>`. `/c/Users/x` becomes `C:\Users\x`. Needed when a Windows program gets a
+path that Git Bash can't convert by itself, such as one inside `docker run -v …:…`.
+
+PowerShell: not needed.
+
+*First used in 060*
 
 ### which: find a command
 
@@ -1129,6 +1238,8 @@ PowerShell: `Stop-Process -Id 44316 -Force`.
 
 - `-R`: recurse into subdirectories.
 - `-l`: long format: permissions, owner, size in bytes and modification time.
+- `-a`: show hidden files too (names starting with a dot). `-d`: show the folder itself, not
+  what is in it.
 - `--time-style=full-iso` (GNU `ls`, as in Git Bash): the full date and time, to the
   fraction of a second, instead of a short date.
 
@@ -1140,7 +1251,8 @@ PowerShell: `Get-ChildItem` (`-Recurse` for `-R`). For one file's size and time:
 only the names, one per line, like plain `ls` (051: `Get-ChildItem docs\dev-journal -Name`
 to find the next free entry number).
 
-*First used in 001; `-l`, `--time-style` added in 030; `Get-ChildItem -Name` added in 051*
+*First used in 001; `-l`, `--time-style` added in 030; `Get-ChildItem -Name` added in 051;
+`-a`, `-d` added in 060*
 
 ### cd / VAR=value: change directory, set a shell variable
 
@@ -1650,6 +1762,16 @@ PowerShell: `foreach ($i in 1..10) { python -c "…" 2>$null; if ($?) { break } 
 `foreach ($i in 1..8) { python $S\mutate_send.py <repo> *> $null; if ($LASTEXITCODE -eq 0) { "run ${i}: passed" } else { "run ${i}: failed" } }`.
 
 *First used in 003; `seq` and `$(…)` added in 009; `&& … ||` added in 057*
+
+### time: measure how long a command takes
+
+`time <command>`. Prints the elapsed time (`real`) and the processor time (`user`, `sys`).
+
+Example (060): `time docker compose stop` → 0.5 s with SIGINT; `docker stop -s TERM` → 10.4 s
+
+PowerShell: `Measure-Command { docker compose stop }`
+
+*First used in 060*
 
 ### timeout: stop a command that runs too long
 

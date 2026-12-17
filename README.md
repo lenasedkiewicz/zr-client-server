@@ -13,6 +13,8 @@ command with JSON.
   `datetime`, `hashlib`, `hmac`, `secrets`, `getpass`, ...)
 - The OpenSSL command-line tool, used once to create the TLS certificate (bundled with Git
   for Windows; preinstalled on most macOS and Linux systems)
+- Optional: Docker with Compose, to run everything in a container instead of with a local
+  Python (see [Run in Docker](#run-in-docker))
 
 ## Setup
 
@@ -97,6 +99,46 @@ codes are the launcher's own, from before the client starts:
 
 Ctrl+C while the client runs reaches the client, which handles it. The launcher waits and
 exits with the client's code.
+
+## Run in Docker
+
+The server and the client can also run in one container. Do the [Setup](#setup) first: the
+container uses the same `server.crt` and `server.key`, mounted read-only. Then, in the
+project folder (in Git Bash, write `//app/client.py` with two slashes, or it becomes a
+Windows path):
+
+```bash
+docker compose build
+docker compose run --rm server
+```
+
+The second command is needed only once. It asks for the first admin (see
+[First use](#first-use)) and starts the server. When it says `Server listening`, press Ctrl+C.
+From then on:
+
+```bash
+docker compose up -d                              # start the server in the background
+docker compose exec server python /app/client.py  # open the client
+docker compose logs server                        # read the server log
+docker compose down                               # stop the server, keep the data
+```
+
+After changing the code, rebuild with `docker compose up -d --build`.
+
+- **The client runs inside the container.** The server listens on the container's own
+  `127.0.0.1`, so a `python client.py` or `run.py` outside can't reach it. They don't clash
+  either: a server started with `run.py` is a separate one, with its own accounts.
+- **The data is in a Docker volume**, not in the project folder: `users.json` and
+  `messages.json` survive `docker compose down` and a rebuild. ⚠️ `docker compose down -v`
+  deletes the volume, with every account and message.
+- **Use `docker compose run` only while the server is stopped.** It starts a second server on
+  the same data, and each would overwrite what the other saved. Outside Docker the taken port
+  prevents this, but each container has its own ports.
+- **"No admin account yet"** from `docker compose up`: create the admin with
+  `docker compose run --rm server`, as above.
+- **"TLS certificate or key can't be used … Is a directory"**: the certificate files were
+  missing, and Docker Desktop created empty folders named `server.crt` and `server.key`.
+  Run `docker compose down`, delete both folders, then do the [Setup](#setup).
 
 ## First use
 
@@ -328,6 +370,9 @@ leaves. It's a learning project for one machine. Read this before running it any
   "can run a program on this machine".
 - The only step that needs more than a connection is creating the first admin, which happens
   in a terminal on the server machine (see "First use").
+- In Docker, `127.0.0.1` is the container's own and no port is published, so only programs in
+  the container can connect. Whoever may run `docker` on the machine can enter the container
+  and read the data volume, so that access is the trust boundary there.
 
 ### What is protected
 
@@ -391,6 +436,9 @@ Most values live in `config.py`, under the names given here.
   is registered again, and the server stops before any later save of that file works, then
   after the restart the new owner has the old inbox. `remove` warns the admin when that save
   fails, and the log names the error.
+- **Nothing stops two servers from sharing one data folder** if they don't also share the
+  port, as with two containers on the same volume. Each keeps the accounts in memory and
+  overwrites the other's saves. A lock file would close this.
 - **No audit trail.** The log records connects and disconnects, but not which user logged
   in, or ran `stop`, `promote`, `demote` or `remove`.
 
@@ -409,6 +457,9 @@ zr-client-server/
 ├── messages.py    # private messages: each user's unread and read messages
 ├── storage.py     # the atomic, owner-only JSON write the stores share
 ├── admin_setup.py # creates the first admin (the protected superadmin) on first start
+├── Dockerfile     # the image: Python, the programs, a non-root user
+├── compose.yaml   # how to run it: the data volume, the mounted certificate
+├── .dockerignore  # lets only the *.py files into the image
 ├── .github/workflows/tests.yml  # CI: runs the tests on Linux and Windows
 ├── tests/
 │   ├── certs/         # test-only certificates (never use them elsewhere)

@@ -1,0 +1,32 @@
+# Local use only. The commands are in README "Run in Docker".
+services:
+  server:
+    build: .
+    image: zr-client-server
+    # No "ports": the server listens on the container's own 127.0.0.1, which a published port
+    # can't reach. The client runs inside the container instead (docker compose exec).
+    # No "restart": it could bring the server back after an admin's `stop`, or loop when
+    # there is no admin yet.
+    # No "healthcheck": the server serves one client at a time, and a check would be one.
+    volumes:
+      # A volume for the folder, not for users.json alone: each save replaces the file
+      # (os.replace), and a file that is itself a mount can't be replaced.
+      - data:/data
+      # The certificate pair stays outside the image. create_host_path: false makes a missing
+      # file an error instead of an empty folder with that name. Docker Desktop on Windows
+      # creates the folder anyway; the server then refuses to start (README "Run in Docker").
+      - type: bind
+        source: ./server.crt
+        target: /data/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./server.key
+        target: /data/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  data:
